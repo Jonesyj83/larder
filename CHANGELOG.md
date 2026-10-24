@@ -11,6 +11,9 @@ What's changed, newest first. Not bothering with version numbers yet, just dates
   prepared meals and baking mixes stay out of those bare searches.
 - Store chips distinguish substitutes with a small ≈, separately from a match
   needing review. Confirming a substitute keeps that distinction.
+- Product matching uses stored catalogue types as another clue to distinguish
+  similar names, such as sausages from sausage rolls or sausage mince, while
+  keeping specific wording and remembered choices ahead of that clue.
 
 ## 2026-10-22
 

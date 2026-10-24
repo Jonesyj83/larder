@@ -75,6 +75,11 @@ a substitute stays marked as a substitute. New shopping-history entries retain
 the chosen store item so that removing a link does not erase the buying choice.
 Older quantity-only history cannot supply an item identity it never recorded.
 
+Where a retailer supplies a product type, matching uses it as another clue to
+separate similar names, such as sausages from sausage rolls or sausage mince.
+Specific wording and remembered choices still take priority, and a missing label
+leaves the existing matching behavior alone.
+
 Matching a product to a store (via the shopping list) is a one-off search.
 After that, `scripts/refresh_prices.py` re-checks every matched item's
 price directly by its known ID - no searching, no browsing a catalogue,

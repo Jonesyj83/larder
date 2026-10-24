@@ -181,7 +181,10 @@ def _catalogue_lookup(store, query, limit=None, conn=None, postcode=""):
             source = conn.execute("SELECT location FROM iga_catalogue_store WHERE id=1").fetchone()
             if not source or source['location'] != postcode.strip().casefold():
                 return []
-        basis_sql = "c.price_basis" if 'price_basis' in {r[1] for r in conn.execute(f'PRAGMA table_info({table})')} else "'{}'"
+        columns = {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
+        basis_sql = "c.price_basis" if "price_basis" in columns else "'{}'"
+        label_sql = ", ".join(f"c.{field}" if field in columns else f"NULL AS {field}"
+                              for field in ("ai_base_type", "ai_food_for_humans"))
         # Expand canonical synonyms back to their catalogue spellings. Porter
         # handles regular plurals; phrases preserve retailer token boundaries.
         alternatives = {"hilo": ("hilo", "hi lo"),
@@ -206,7 +209,7 @@ def _catalogue_lookup(store, query, limit=None, conn=None, postcode=""):
                                  (name_words(name or "") | name_words(brand or ""))))
         found = conn.execute(
             f"WITH candidates AS MATERIALIZED (SELECT c.{id_field} AS item_id, c.name, c.brand, c.size, c.price, "
-            f"c.was_price, c.unit_price, c.unit_measure, {basis_sql} AS price_basis, {classification_sql} AS classification, matching_coverage(c.name,c.brand) AS coverage, "
+            f"c.was_price, c.unit_price, c.unit_measure, {basis_sql} AS price_basis, {classification_sql} AS classification, {label_sql}, matching_coverage(c.name,c.brand) AS coverage, "
             f"bm25({index}) AS retrieval_rank FROM {index} "
             f"JOIN {table} c ON c.rowid={index}.rowid "
             f"WHERE {index} MATCH ? ORDER BY coverage DESC, matching_length(c.name), "
@@ -220,7 +223,7 @@ def _catalogue_lookup(store, query, limit=None, conn=None, postcode=""):
                 index = f"{table}_trigrams"
                 found = conn.execute(
                     f"SELECT c.{id_field} AS item_id, c.name, c.brand, c.size, c.price, "
-                    f"c.was_price, c.unit_price, c.unit_measure, {basis_sql} AS price_basis, {classification_sql} AS classification FROM {index} "
+                    f"c.was_price, c.unit_price, c.unit_measure, {basis_sql} AS price_basis, {classification_sql} AS classification, {label_sql} FROM {index} "
                     f"JOIN {table} c ON c.rowid={index}.rowid WHERE {index} MATCH ? "
                     f"ORDER BY bm25({index}), c.rowid LIMIT ?",
                     (" OR ".join(quoted(fragment) for fragment in fragments), limit)).fetchall()
@@ -230,7 +233,8 @@ def _catalogue_lookup(store, query, limit=None, conn=None, postcode=""):
     return [{"store_item_id": str(r["item_id"]), "name": r["name"], "brand": r["brand"], "size": r["size"],
              "price": r["price"], "was_price": r["was_price"], "unit_price": r["unit_price"],
              "unit_measure": r["unit_measure"], "price_basis": json.loads(r["price_basis"] or "{}"), "on_special": bool(r["was_price"]),
-             "classification": _classification_data(r["classification"])} for r in found]
+             "classification": _classification_data(r["classification"]),
+             "ai_base_type": r["ai_base_type"], "ai_food_for_humans": r["ai_food_for_humans"]} for r in found]
 
 
 def search(store, query, postcode="", conn=None):
@@ -699,6 +703,47 @@ def _classification_filter(words, candidates, preferred=(), plain_category=None)
     return eligible
 
 
+def _base_type_filter(words, candidates, head):
+    """Use stored product types only when they directly support the request."""
+    def label(candidate):
+        value = candidate.get('ai_base_type')
+        return value if isinstance(value, str) else ''
+
+    def type_words(candidate):
+        return name_words(label(candidate))
+
+    # Parenthetical notes are ancillary to the type's head noun.
+    def label_head(candidate):
+        tokens = re.findall(r"\w+", re.sub(r"\([^)]*\)", "", label(candidate)))
+        return name_words(tokens[-1]) if tokens else set()
+
+    direct = [c for c in candidates if words <= type_words(c) and label_head(c) == head]
+    if not direct:
+        return candidates
+    known_food = any(c.get('ai_food_for_humans') == 1 for c in direct)
+    household_context = any(words & context for _, context in DEPARTMENT_WORDS)
+    raw = (known_food and not household_context
+           and any('raw' in type_words(c) for c in direct))
+    structural = raw or all(c.get('ai_food_for_humans') == 0 for c in direct)
+
+    def compatible(candidate):
+        other = type_words(candidate)
+        # A coarse type ending in the same noun remains compatible. A
+        # missing type supplies no evidence either way. Prepared-food
+        # subtypes alone cannot establish an unprepared default.
+        if structural and other and label_head(candidate) != head:
+            return False
+        # Only an explicit preparation claim can conflict with a raw
+        # form. Absence of that word is not evidence of preparation.
+        prepared = {'cooked', 'ready', 'prepared'}
+        if raw and other & prepared and not words & prepared:
+            return False
+        return not (known_food and not household_context
+                    and candidate.get('ai_food_for_humans') == 0)
+
+    return [c for c in candidates if compatible(c)] or candidates
+
+
 def strongest_match(name, candidates, preferred_size=None, preferred_type=None, *, store=None, preferred_classification=None):
     if candidates and all(c.get('_match_query') == candidates[0].get('_match_query') for c in candidates):
         name = candidates[0].get('_match_query') or name
@@ -863,6 +908,13 @@ def strongest_match(name, candidates, preferred_size=None, preferred_type=None, 
         exact = [pair for pair in tied if str(pair[1]["store_item_id"]) in exact_sizes]
         if exact:
             tied = exact
+        if len(tied) == 1:
+            return tied[0][1]
+    if len(tied) > 1 and not remembered and not preferred_classification:
+        tokens = re.findall(r"\w+", stripped)
+        head = name_words(tokens[-1]) if tokens else set()
+        structural = _base_type_filter(class_words or words, [pair[1] for pair in tied], head)
+        tied = [pair for pair in tied if pair[1] in structural]
         if len(tied) == 1:
             return tied[0][1]
     if len(tied) > 1:
