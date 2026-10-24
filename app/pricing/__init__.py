@@ -1076,13 +1076,6 @@ def auto_match(db, product_id, name, before_search=None, search_fn=None, exclude
         AND NOT EXISTS (SELECT 1 FROM product_store_links l
             WHERE l.product_id=? AND l.store=s.store) ORDER BY store""", (product_id,)).fetchall()
     pending = [s for s in settings if s['store'] not in excluded_stores]
-    propagate = _new_match(db, product_id)
-    if propagate:
-        named_stores = re.findall(r'\b(?:coles|woolworths|aldi|iga)\b', name.casefold())
-        pending.sort(key=lambda s: named_stores.index(s['store']) if s['store'] in named_stores else len(named_stores))
-    query = name
-    seeded = False
-    deferred = []
     known_brands = catalogue_brands(db)
 
     def save(setting, candidate):
@@ -1098,68 +1091,25 @@ def auto_match(db, product_id, name, before_search=None, search_fn=None, exclude
         try:
             if before_search and before_search() is False:
                 break
+            # Each retailer gets the household's original request. An
+            # unconfirmed match at another store must not add intent.
             if search_fn:
-                candidates = search_fn(setting["store"], query, setting["postcode"])
+                candidates = search_fn(setting["store"], name, setting["postcode"])
             else:
-                candidates = search(setting["store"], query, setting["postcode"], conn=db)
-            if query != name:
-                original_words = name_words(name)
-                candidates = _classification_filter(original_words, candidates,
-                    plain_category=PLAIN_CATEGORY_WORDS.get(next(iter(original_words))) if len(original_words) == 1 else None)
-                candidates = [c for c in candidates if _department_allowed(original_words, c)]
-            # Retrieval uses the seed description; original explicit intent,
-            # history and classification still govern every selected result.
-            candidate = household_match(db, product_id, query, setting["store"], candidates)
-            if candidate is not None and query != name:
-                if strongest_match(name, [candidate], size_preference(db, product_id, setting['store']),
-                                   type_preference(db, product_id, setting['store']), store=setting['store'],
-                                   preferred_classification=classification_preference(db, product_id, setting['store'])) is None:
-                    candidate = None
-            if candidate is None and propagate and seeded and query != name:
-                # A seed adds a possible description, not a new household
-                # requirement. Stores without that wording retry the request.
-                original_query, _ = _query_pack(name)
-                if search_fn:
-                    original = search_fn(setting["store"], original_query, setting["postcode"])
-                else:
-                    original = search(setting["store"], original_query, setting["postcode"], conn=db)
-                candidate = household_match(db, product_id, name, setting["store"], original)
-            if propagate and not seeded:
-                if (candidate is None or candidate.get('_ambiguous')
-                        or substitute_pick(name, setting['store'], candidate, known_brands)):
-                    deferred.append((setting, candidate))
-                    continue
-                generic = name_words(candidate['name']) - name_words(candidate.get('brand') or '')
-                if generic:
-                    seeded = True
-                    explicit, _ = _query_pack(name, candidates)
-                    sizes = [m.group() for m in re.finditer(SIZE_TOKEN, explicit, re.IGNORECASE)]
-                    # Pack wording belongs to the count constraint, not the
-                    # description: other stores omit it from their titles.
-                    if pack_size(explicit).get('count', 1) > 1:
-                        generic -= {'pack'}
-                    query = ' '.join([*sorted(generic), *sizes])
-                    pending = [s for s, _ in deferred] + pending
-                    deferred = []
+                candidates = search(setting["store"], name, setting["postcode"], conn=db)
+            candidate = household_match(db, product_id, name, setting["store"], candidates)
             if candidate is not None:
                 save(setting, candidate)
         except Exception:
             db.rollback()
             log.warning("Product lookup failed for %s", setting["store"], exc_info=True)
-    for setting, candidate in deferred:
-        if candidate is not None:
-            try:
-                save(setting, candidate)
-            except Exception:
-                db.rollback()
-                log.warning("Saving a match failed for %s", setting['store'], exc_info=True)
     return matched
 
 
 def auto_match_live(db, product_id, name, excluded_stores=()):
-    """New items establish a seed before searching the remaining stores.
-    Existing items with household history can search concurrently; paced
-    nightly/weekly jobs continue to use auto_match directly."""
+    """Search each store with the original request, preserving household history.
+    New items use the local connection; existing items can fetch concurrently.
+    Paced nightly/weekly jobs continue to use auto_match directly."""
     if _new_match(db, product_id):
         return auto_match(db, product_id, name, excluded_stores=excluded_stores)
 
