@@ -53,7 +53,44 @@ class CatalogueSafety(unittest.TestCase):
                              classification={'primary': [[label]]})
             self.assertIsNotNone(pricing.strongest_match('coconut', [candidate]))
 
-    def test_seed_preserves_original_class_and_retries_missing_store_description(self):
+    def test_full_new_item_flows_search_each_store_with_original_query(self):
+        # Real local retrieval and matching: only spy on the search boundary.
+        # Coles' pie fruit and Aldi's single roll must never become the
+        # description searched at the remaining retailers.
+        titles = {
+            'pie': {'aldi': None, 'coles': 'Pie Fruit Apples Sliced',
+                    'iga': 'Beef Pie', 'woolworths': 'Chicken Pie'},
+            'sausage roll': {'aldi': 'Single Sausage Roll',
+                             'coles': 'Party Sausage Rolls',
+                             'iga': 'Giant Sausage Roll',
+                             'woolworths': 'Party Sausage Rolls'},
+        }
+        for flow in (pricing.auto_match, pricing.auto_match_live):
+            for query, stores in titles.items():
+                with self.subTest(flow=flow.__name__, query=query):
+                    db = sqlite3.connect(':memory:')
+                    db.row_factory = sqlite3.Row
+                    self.addCleanup(db.close)
+                    db.executescript(database.SCHEMA)
+                    db.execute("INSERT INTO units(id,name) VALUES(1,'each')")
+                    db.execute('INSERT INTO products(id,name,unit_id) VALUES(1,?,1)', (query,))
+                    db.execute("INSERT INTO iga_catalogue_store VALUES(1,'48108','piara waters')")
+                    for store, title in stores.items():
+                        db.execute('INSERT INTO store_settings(store,postcode,enabled) VALUES(?,?,1)',
+                                   (store, 'Piara Waters'))
+                        if title:
+                            table, key = pricing._CATALOGUE_TABLES[store]
+                            db.execute(f'INSERT INTO {table}({key},name,price) VALUES(?,?,3)',
+                                       ('1', title))
+                    db.commit()
+                    with patch.object(pricing, 'search', wraps=pricing.search) as search:
+                        flow(db, 1, query)
+                    self.assertEqual([(c.args[0], c.args[1]) for c in search.call_args_list],
+                                     [(store, query) for store in sorted(stores)])
+                    links = {r['store'] for r in db.execute('SELECT * FROM product_store_links')}
+                    self.assertEqual(links, {store for store, title in stores.items() if title})
+
+    def test_independent_store_matches_preserve_original_class(self):
         db = sqlite3.connect(':memory:')
         db.row_factory = sqlite3.Row
         self.addCleanup(db.close)
@@ -68,8 +105,7 @@ class CatalogueSafety(unittest.TestCase):
         pork = item('2', 'Pork Sausages', ['meat seafood', 'sausage'])
         roll = item('3', 'Classic Beef Sausage Roll', ['MEAT CONVENIENCE', 'VALUE ADDED PROTEIN', 'OTHER'])
         beef = item('4', 'Classic Beef Sausages', ['MEAT CONVENIENCE', 'SAUSAGES', 'GOURMET SAUSAGES'])
-        # Aldi defers until a clean seed is found at Coles; its own wording
-        # still qualifies when the seed's beef descriptor is not stocked.
+        # A retailer's beef descriptor must not constrain another store.
         pork['_ambiguous'] = True
         def search(store, query, postcode):
             return {'aldi': [pork], 'coles': [seed], 'woolworths': [roll, beef]}[store]
@@ -138,7 +174,12 @@ class CatalogueSafety(unittest.TestCase):
                             table, key = pricing._CATALOGUE_TABLES[store]
                             brand = db.execute(f'SELECT brand FROM {table} WHERE {key}=?', (link['store_item_id'],)).fetchone()[0]
                             self.assertIn('m&m', pricing.name_words(brand))
-                            self.assertNotIn('butter', title)
+                            # Peanut butter confectionery also satisfies this
+                            # request. Another store's chocolate wording must
+                            # not silently narrow the independent selection.
+                            expected_pick = pricing.strongest_match(query,
+                                pricing.search(store, query, 'Piara Waters', conn=db), store=store)
+                            self.assertEqual(link['store_item_id'], str(expected_pick['store_item_id']))
                         else:
                             self.assertNotIn('pet', title)
                             self.assertNotIn('dog', title)

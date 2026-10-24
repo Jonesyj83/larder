@@ -178,7 +178,7 @@ class HouseholdMatching(unittest.TestCase):
         self.assertTrue(tied['_ambiguous'])
         self.assertFalse(pricing.substitute_pick('grated cheese', 'coles', tied))
 
-    def test_new_item_searches_other_stores_with_seed_description_without_brand(self):
+    def test_new_item_searches_all_stores_with_original_description(self):
         self.db.execute('UPDATE store_settings SET enabled=1')
         calls = []
 
@@ -203,13 +203,14 @@ class HouseholdMatching(unittest.TestCase):
                 self.assertEqual(len(matched), 4)
                 self.assertEqual(calls[0], ('aldi', 'Ham'))
                 for store, query in calls[1:]:
-                    self.assertEqual(pricing.name_words(query), {'leg', 'shaved', 'ham'})
+                    self.assertEqual(query, 'Ham')
                     self.assertNotIn('berg', query.casefold())
                 self.assertEqual(len(calls), 4)
-                self.assertTrue(all('Leg Shaved Ham' in row[0] for row in self.db.execute(
-                    'SELECT store_name FROM product_store_links')))
+                self.assertEqual({row['store']: row['store_item_id'] for row in self.db.execute(
+                    'SELECT * FROM product_store_links')},
+                    {'aldi': '2', 'coles': '1', 'iga': '2', 'woolworths': '1'})
 
-    def test_ambiguous_store_waits_for_a_clean_seed_and_is_searched_again(self):
+    def test_ambiguous_store_is_not_researched_with_another_stores_description(self):
         self.db.execute('UPDATE store_settings SET enabled=1')
         calls = []
 
@@ -221,11 +222,9 @@ class HouseholdMatching(unittest.TestCase):
 
         matched = pricing.auto_match(self.db, 1, 'Ham', search_fn=fetch)
         self.assertEqual(len(matched), 4)
-        self.assertEqual(calls[:2], [('aldi', 'Ham'), ('coles', 'Ham')])
-        self.assertEqual(calls[2], ('aldi', 'ham leg shaved'))
-        self.assertTrue(all(query == 'ham leg shaved' for _, query in calls[2:]))
+        self.assertEqual(calls, [(store, 'Ham') for store in sorted(pricing._CATALOGUE_TABLES)])
 
-    def test_seed_retrieval_preserves_explicit_pack_request(self):
+    def test_independent_retrieval_preserves_explicit_pack_request(self):
         self.db.execute('UPDATE store_settings SET enabled=1')
         calls = []
         pack = dict(self.plain, name='Natural Spring Water 24x600ml', size='24x600ml')
@@ -236,9 +235,9 @@ class HouseholdMatching(unittest.TestCase):
 
         matched = pricing.auto_match(self.db, 1, 'water 24', search_fn=fetch)
         self.assertEqual([m['store'] for m in matched], ['aldi'])
-        self.assertTrue(all(pricing.pack_size(q).get('count') == 24 for q in calls[1:]))
+        self.assertEqual(calls, ['water 24'] * 4)
 
-    def test_multipack_seed_does_not_require_pack_word_at_other_stores(self):
+    def test_independent_multipack_retrieval_does_not_add_pack_word(self):
         self.db.execute('UPDATE store_settings SET enabled=1')
         self.db.execute("INSERT INTO iga_catalogue_store(id,store_id,location) VALUES(1,'test','')")
         for store, (table, key) in pricing._CATALOGUE_TABLES.items():
@@ -250,13 +249,11 @@ class HouseholdMatching(unittest.TestCase):
 
         def fetch(store, query, postcode):
             calls.append((store, query))
-            if store == 'aldi' and query == 'water 24':
-                return []
             return pricing.search(store, query, postcode, conn=self.db)
 
         matched = pricing.auto_match(self.db, 1, 'water 24', search_fn=fetch)
         self.assertEqual({m['store'] for m in matched}, set(pricing._CATALOGUE_TABLES))
-        self.assertEqual(calls[2][1], 'water 24 pack')
+        self.assertEqual(calls, [(store, 'water 24') for store in sorted(pricing._CATALOGUE_TABLES)])
         for row in self.db.execute('SELECT size FROM product_store_links'):
             self.assertEqual(pricing.pack_size(row['size'])['count'], 24)
 
@@ -289,7 +286,7 @@ class HouseholdMatching(unittest.TestCase):
         national = dict(self.bought, name='Tomato Paste', brand='National', size='500g')
         self.assertEqual(pricing.strongest_match('tomato paste 500g', [home, national], store='coles'), national)
 
-    def test_named_store_establishes_seed_first_but_history_retains_its_query(self):
+    def test_named_store_wording_reaches_every_store_unchanged(self):
         self.db.execute('UPDATE store_settings SET enabled=1')
         for named in ('coles', 'woolworths', 'aldi', 'iga'):
             with self.subTest(store=named):
@@ -301,7 +298,8 @@ class HouseholdMatching(unittest.TestCase):
                     return [dict(self.bought, brand=store)]
 
                 pricing.auto_match(self.db, 1, named + ' ham', search_fn=fetch)
-                self.assertEqual(calls[0], (named, named + ' ham'))
+                self.assertEqual(calls, [(store, named + ' ham')
+                                         for store in sorted(pricing._CATALOGUE_TABLES)])
 
     def test_existing_history_keeps_the_household_query(self):
         order_history.record(self.db, dict(product_id=1, amount=1, unit_id=1))

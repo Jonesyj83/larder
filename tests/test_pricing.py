@@ -336,8 +336,8 @@ class PricingAPI(unittest.IsolatedAsyncioTestCase):
                         {'product_id':3,'name':'Bread','store':'iga'}],
             'unmatched': [{'product_id':1,'name':'Milk 2L'}, {'product_id':2,'name':'Capsicum'},
                           {'product_id':3,'name':'Bread'}]})
-        # The new unlinked item retries its earlier empty store after a clean seed.
-        self.assertEqual(sleep.call_count, 5)
+        # Each missing store is searched once; no seed-driven retries.
+        self.assertEqual(sleep.call_count, 4)
         sleep.assert_called_with(1.5)
         self.assertEqual(self.db.execute("SELECT store_item_id FROM product_store_links WHERE product_id=1").fetchone()[0], 'kept')
         self.searches['aldi'].assert_not_called()
