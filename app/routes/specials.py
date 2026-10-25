@@ -1,4 +1,5 @@
 import json
+import re
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -278,6 +279,32 @@ def list_specials(store: str | None = None, page: int = 1, page_size: int = 50, 
     return specials_page(db, store, page, page_size, q, category, deals)
 
 
+@router.get('/{store}/{offer_id}/products')
+def special_product_candidates(store: str, offer_id: str, db=Depends(get_db)):
+    if store not in STORES:
+        raise HTTPException(404, 'Unknown store')
+    offer = _special_offer(db, store, offer_id)
+    if not offer:
+        raise HTTPException(409, 'That offer is no longer available. Refresh Specials and review it again.')
+    # Surface products sharing meaningful words with the retailer title. This is
+    # deliberately a candidate list: users choose the canonical identity.
+    stop = {'a','an','and','at','by','for','from','in','of','on','the','to','with','pack','pk'}
+    terms = {t for t in re.findall(r'[a-z]+', offer['name'].casefold()) if len(t) > 2 and t not in stop}
+    terms.difference_update(re.findall(r'[a-z]+', store.replace('_', ' ').casefold()))
+    terms.update(t for t in re.findall(r'[a-z]+', (offer.get('size') or '').casefold()) if len(t) > 2)
+    if not terms:
+        return {'products': []}
+    products = rows(db.execute("SELECT id,name FROM products ORDER BY name COLLATE NOCASE"))
+    ranked = []
+    for product in products:
+        product_terms = set(re.findall(r'[a-z]+', product['name'].casefold()))
+        overlap = terms & product_terms
+        if overlap:
+            ranked.append((len(overlap), product['name'].casefold(), product))
+    ranked.sort(key=lambda item: (-item[0], item[1]))
+    return {'products': [p for _, _, p in ranked[:25]]}
+
+
 class AddSpecial(BaseModel):
     store: str
     offer_id: str = Field(min_length=1, max_length=200)
@@ -308,11 +335,16 @@ def add_special(data: AddSpecial, db=Depends(get_db), user=Depends(current_user)
             raise HTTPException(409, 'This household product already has a different match for this store.')
         product_id = data.product_id
     elif data.create_product and data.product_name.strip():
-        unit = row(db.execute("SELECT id FROM units WHERE name='each' COLLATE NOCASE ORDER BY id LIMIT 1"))
-        if not unit:
-            unit = row(db.execute('SELECT id FROM units ORDER BY id LIMIT 1'))
-        cur = db.execute('INSERT INTO products(name,unit_id) VALUES(?,?)', (data.product_name.strip(), unit['id']))
-        product_id = cur.lastrowid
+        existing = row(db.execute('SELECT id FROM products WHERE name=? COLLATE NOCASE ORDER BY id LIMIT 1',
+                                  (data.product_name.strip(),)))
+        if existing:
+            product_id = existing['id']
+        else:
+            unit = row(db.execute("SELECT id FROM units WHERE name='each' COLLATE NOCASE ORDER BY id LIMIT 1"))
+            if not unit:
+                unit = row(db.execute('SELECT id FROM units ORDER BY id LIMIT 1'))
+            cur = db.execute('INSERT INTO products(name,unit_id) VALUES(?,?)', (data.product_name.strip(), unit['id']))
+            product_id = cur.lastrowid
     else:
         raise HTTPException(400, 'Choose an existing household product or enter a name to create one.')
     link = row(db.execute('SELECT id FROM product_store_links WHERE product_id=? AND store=?', (product_id, data.store)))
