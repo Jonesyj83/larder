@@ -159,11 +159,20 @@ assert.equal(calls.length, 0);
         parser = TileParser()
         parser.feed(tile)
         self.assertIn(['store-chip-heading'], parser.parents['store-price'])
-        for name in ('store-match-label', 'store-match-size'):
+        for name in ('store-match-label', 'store-match-review', 'store-match-size'):
             self.assertIn(['store-chip-product'], parser.parents[name])
         self.assertEqual(tile.count('class="store-price"'), 1)
         self.assertIn("'is-matched'", tile)
-        self.assertIn('style.css?v=19', (ROOT / 'app/templates/base.html').read_text())
+        self.assertIn('style.css?v=20', (ROOT / 'app/templates/base.html').read_text())
+
+    def test_order_price_grid_is_capped_centered_and_fluid(self):
+        css = (ROOT / 'app/static/style.css').read_text()
+        grid = re.search(r'(?m)^\.store-chips \{([^}]+)\}', css).group(1)
+        self.assertIn('grid-template-columns: repeat(2, minmax(0, 1fr))', grid)
+        order = re.search(r'(?m)^\.shopping-page \.store-chips \{([^}]+)\}', css).group(1)
+        for declaration in ('width: 100%', 'max-width: 300px', 'min-width: 0', 'justify-self: center'):
+            self.assertIn(declaration, order)
+        self.assertIn('.shopping-page .store-chips .store-picker { left: 0; right: 0; min-width: 0;', css)
 
     def test_compact_order_fixture_exercises_match_states_and_pack_formats(self):
         fixture = json.loads((ROOT / 'tests/fixtures/compact_order_tiles.json').read_text())

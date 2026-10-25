@@ -4,6 +4,7 @@ What's changed, newest first. Not bothering with version numbers yet, just dates
 
 ## 2026-10-25
 
+- Order list store prices use a narrower, centered 2×2 grid that fits small screens.
 - Order list matches now fit into two compact lines, with right-aligned prices
   and pack sizes kept visible beside truncated product names.
 - Order list store tiles now show the matched product, pack size and price, and
