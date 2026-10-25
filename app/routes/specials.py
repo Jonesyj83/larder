@@ -300,12 +300,6 @@ def add_special(data: AddSpecial, db=Depends(get_db), user=Depends(current_user)
                                       (existing['id'], data.store)))
             if not conflict:
                 product_id = existing['id']
-        else:
-            unit = row(db.execute("SELECT id FROM units WHERE name='each' COLLATE NOCASE ORDER BY id LIMIT 1"))
-            if not unit:
-                unit = row(db.execute('SELECT id FROM units ORDER BY id LIMIT 1'))
-            cur = db.execute('INSERT INTO products(name,unit_id) VALUES(?,?)', (offer['name'].strip(), unit['id']))
-            product_id = cur.lastrowid
     link = row(db.execute('SELECT id FROM product_store_links WHERE store=? AND store_item_id=?',
                           (data.store, str(offer['item_id']))))
     list_id = resolve_list(db)
@@ -315,8 +309,11 @@ def add_special(data: AddSpecial, db=Depends(get_db), user=Depends(current_user)
         already = row(db.execute("SELECT id FROM shopping_list WHERE product_id=? AND list_id=? AND done=0 ORDER BY id LIMIT 1",
                                  (product_id, list_id)))
     else:
-        already = row(db.execute("""SELECT id FROM shopping_list WHERE product_id IS NULL AND list_id=? AND done=0
-            AND store_snapshot=? ORDER BY id LIMIT 1""", (list_id, store_snapshot)))
+        already = row(db.execute("""SELECT i.id FROM shopping_list i
+            JOIN shopping_sources s ON s.item_id=i.id
+            WHERE i.product_id IS NULL AND i.list_id=? AND i.done=0 AND s.kind='special'
+              AND s.source_ref=? AND s.label=? ORDER BY i.id LIMIT 1""",
+            (list_id, data.offer_id, data.store)))
     with db:
         if product_id is not None and not exact and not link:
             cur = db.execute("""INSERT INTO product_store_links(product_id,store,store_item_id,store_name,size,matched_by)
@@ -326,14 +323,18 @@ def add_special(data: AddSpecial, db=Depends(get_db), user=Depends(current_user)
             link_id = (exact and link and link['id']) or (link and link['id'])
         else:
             link_id = None
-        if link_id and not already:
+        if already:
+            already_source = row(db.execute("SELECT 1 FROM shopping_sources WHERE item_id=? AND kind='special' AND source_ref=? AND label=?",
+                                           (already['id'], data.offer_id, data.store)))
+        else:
+            already_source = None
+        if link_id and not already_source:
             db.execute("""INSERT INTO store_price_checks(link_id,price,was_price,unit_price,unit_measure,on_special)
                 VALUES(?,?,?,?,?,1)""", (link_id,offer['price'],offer.get('was_price'),offer.get('unit_price'),offer.get('unit_measure') or ''))
         if already:
             outcome, item_id = 'already_on_order', already['id']
             db.execute('UPDATE shopping_list SET store_snapshot=? WHERE id=?', (store_snapshot, item_id))
-            if not row(db.execute("SELECT 1 FROM shopping_sources WHERE item_id=? AND kind='special' AND source_ref=? AND label=?",
-                                  (item_id, data.offer_id, data.store))):
+            if not already_source:
                 record_source(db, item_id, 'special', data.offer_id, data.store, 1, user['id'])
         else:
             if product_id is None:
