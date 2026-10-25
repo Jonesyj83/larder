@@ -1,5 +1,4 @@
 import json
-import re
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -9,7 +8,6 @@ from pydantic import BaseModel, Field
 from ..auth import current_user
 from ..db import get_db, row, rows
 from .shopping import add_item, record_source, resolve_list
-from .pricing import check_product
 
 router = APIRouter(prefix='/api/specials', tags=['specials'], dependencies=[Depends(current_user)])
 STORES = {
@@ -279,43 +277,9 @@ def list_specials(store: str | None = None, page: int = 1, page_size: int = 50, 
     return specials_page(db, store, page, page_size, q, category, deals)
 
 
-@router.get('/{store}/{offer_id}/products')
-def special_product_candidates(store: str, offer_id: str, db=Depends(get_db)):
-    if store not in STORES:
-        raise HTTPException(404, 'Unknown store')
-    offer = _special_offer(db, store, offer_id)
-    if not offer:
-        raise HTTPException(409, 'That offer is no longer available. Refresh Specials and review it again.')
-    # Surface products sharing meaningful words with the retailer title. This is
-    # deliberately a candidate list: users choose the canonical identity.
-    stop = {'a','an','and','at','by','for','from','in','of','on','the','to','with','pack','pk'}
-    terms = {t for t in re.findall(r'[a-z]+', offer['name'].casefold()) if len(t) > 2 and t not in stop}
-    terms.difference_update(re.findall(r'[a-z]+', store.replace('_', ' ').casefold()))
-    terms.update(t for t in re.findall(r'[a-z]+', (offer.get('size') or '').casefold()) if len(t) > 2)
-    if not terms:
-        return {'products': []}
-    conflicting = {item['product_id'] for item in rows(db.execute(
-        'SELECT product_id FROM product_store_links WHERE store=? AND store_item_id<>?',
-        (store, str(offer['item_id']))))}
-    products = rows(db.execute("SELECT id,name FROM products ORDER BY name COLLATE NOCASE"))
-    ranked = []
-    for product in products:
-        if product['id'] in conflicting:
-            continue
-        product_terms = set(re.findall(r'[a-z]+', product['name'].casefold()))
-        overlap = terms & product_terms
-        if overlap:
-            ranked.append((len(overlap), product['name'].casefold(), product))
-    ranked.sort(key=lambda item: (-item[0], item[1]))
-    return {'products': [p for _, _, p in ranked[:25]]}
-
-
 class AddSpecial(BaseModel):
     store: str
     offer_id: str = Field(min_length=1, max_length=200)
-    product_id: int | None = None
-    create_product: bool = False
-    product_name: str = Field(default='', max_length=200)
 
 
 @router.post('/add')
@@ -325,59 +289,58 @@ def add_special(data: AddSpecial, db=Depends(get_db), user=Depends(current_user)
     offer = _special_offer(db, data.store, data.offer_id)
     if not offer:
         raise HTTPException(409, 'That offer is no longer available. Refresh Specials and review it again.')
-    id_col = STORES[data.store][1]
     exact = row(db.execute('SELECT product_id FROM product_store_links WHERE store=? AND store_item_id=?',
                            (data.store, str(offer['item_id']))))
-    if exact:
-        product_id = exact['product_id']
-        if data.product_id and data.product_id != product_id:
-            raise HTTPException(409, 'This store item is already linked to a different household product.')
-    elif data.product_id:
-        check_product(db, data.product_id)
-        conflict = row(db.execute('SELECT product_id FROM product_store_links WHERE product_id=? AND store=?',
-                                  (data.product_id, data.store)))
-        if conflict:
-            raise HTTPException(409, 'This household product already has a different match for this store.')
-        product_id = data.product_id
-    elif data.create_product and data.product_name.strip():
+    product_id = exact['product_id'] if exact else None
+    if product_id is None:
         existing = row(db.execute('SELECT id FROM products WHERE name=? COLLATE NOCASE ORDER BY id LIMIT 1',
-                                  (data.product_name.strip(),)))
+                                  (offer['name'].strip(),)))
         if existing:
-            product_id = existing['id']
             conflict = row(db.execute('SELECT 1 FROM product_store_links WHERE product_id=? AND store=?',
-                                      (product_id, data.store)))
-            if conflict:
-                raise HTTPException(409, 'This household product already has a different match for this store.')
+                                      (existing['id'], data.store)))
+            if not conflict:
+                product_id = existing['id']
         else:
             unit = row(db.execute("SELECT id FROM units WHERE name='each' COLLATE NOCASE ORDER BY id LIMIT 1"))
             if not unit:
                 unit = row(db.execute('SELECT id FROM units ORDER BY id LIMIT 1'))
-            cur = db.execute('INSERT INTO products(name,unit_id) VALUES(?,?)', (data.product_name.strip(), unit['id']))
+            cur = db.execute('INSERT INTO products(name,unit_id) VALUES(?,?)', (offer['name'].strip(), unit['id']))
             product_id = cur.lastrowid
+    link = row(db.execute('SELECT id FROM product_store_links WHERE store=? AND store_item_id=?',
+                          (data.store, str(offer['item_id']))))
+    list_id = resolve_list(db)
+    store_snapshot = json.dumps({'store':data.store,'store_item_id':str(offer['item_id']),'offer_id':data.offer_id,'name':offer['name'],
+        'size':offer.get('size') or '', 'price':offer['price'],'offer_date':offer.get('offer_date')},sort_keys=True)
+    if product_id is not None:
+        already = row(db.execute("SELECT id FROM shopping_list WHERE product_id=? AND list_id=? AND done=0 ORDER BY id LIMIT 1",
+                                 (product_id, list_id)))
     else:
-        raise HTTPException(400, 'Choose an existing household product or enter a name to create one.')
-    link = row(db.execute('SELECT id FROM product_store_links WHERE product_id=? AND store=?', (product_id, data.store)))
+        already = row(db.execute("""SELECT id FROM shopping_list WHERE product_id IS NULL AND list_id=? AND done=0
+            AND store_snapshot=? ORDER BY id LIMIT 1""", (list_id, store_snapshot)))
     with db:
-        if not link:
+        if product_id is not None and not exact and not link:
             cur = db.execute("""INSERT INTO product_store_links(product_id,store,store_item_id,store_name,size,matched_by)
                 VALUES(?,?,?,?,?,?)""", (product_id,data.store,str(offer['item_id']),offer['name'],offer.get('size') or '',user['id']))
             link_id = cur.lastrowid
+        elif exact or link:
+            link_id = (exact and link and link['id']) or (link and link['id'])
         else:
-            link_id = link['id']
-        db.execute("""INSERT INTO store_price_checks(link_id,price,was_price,unit_price,unit_measure,on_special)
-            VALUES(?,?,?,?,?,1)""", (link_id,offer['price'],offer.get('was_price'),offer.get('unit_price'),offer.get('unit_measure') or ''))
-        list_id = resolve_list(db)
-        store_snapshot = json.dumps({'store':data.store,'store_item_id':str(offer['item_id']),'offer_id':data.offer_id,'name':offer['name'],
-            'size':offer.get('size') or '', 'price':offer['price'],'offer_date':offer.get('offer_date')},sort_keys=True)
-        already = row(db.execute("""SELECT id FROM shopping_list WHERE product_id=? AND list_id=? AND done=0
-            ORDER BY id LIMIT 1""", (product_id,list_id)))
+            link_id = None
+        if link_id and not already:
+            db.execute("""INSERT INTO store_price_checks(link_id,price,was_price,unit_price,unit_measure,on_special)
+                VALUES(?,?,?,?,?,1)""", (link_id,offer['price'],offer.get('was_price'),offer.get('unit_price'),offer.get('unit_measure') or ''))
         if already:
             outcome, item_id = 'already_on_order', already['id']
             db.execute('UPDATE shopping_list SET store_snapshot=? WHERE id=?', (store_snapshot, item_id))
-            record_source(db, item_id, 'special', data.offer_id, data.store, 1, user['id'])
+            if not row(db.execute("SELECT 1 FROM shopping_sources WHERE item_id=? AND kind='special' AND source_ref=? AND label=?",
+                                  (item_id, data.offer_id, data.store))):
+                record_source(db, item_id, 'special', data.offer_id, data.store, 1, user['id'])
         else:
-            item_id = add_item(db, product_id, 1, name='', user_id=user['id'], source='special',
-                source_ref=data.offer_id, source_label=data.store, list_id=list_id,
-                store_snapshot=store_snapshot)
+            if product_id is None:
+                item_id = add_item(db, None, 1, name=offer['name'], user_id=user['id'], source='special',
+                    source_ref=data.offer_id, source_label=data.store, list_id=list_id, store_snapshot=store_snapshot)
+            else:
+                item_id = add_item(db, product_id, 1, name='', user_id=user['id'], source='special',
+                    source_ref=data.offer_id, source_label=data.store, list_id=list_id, store_snapshot=store_snapshot)
             outcome = 'added'
     return {'outcome':outcome,'product_id':product_id,'item_id':item_id,'store':data.store}
