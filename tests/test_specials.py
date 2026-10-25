@@ -9,6 +9,16 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class SpecialsFlow(unittest.TestCase):
+    def test_specials_modal_query_is_independent_and_load_clears_stale_offers(self):
+        template = (ROOT / 'app/templates/specials.html').read_text()
+        self.assertIn('x-model="query" @input.debounce.250ms="search()"', template)
+        self.assertIn('x-model="productQuery" @input.debounce.200ms="searchProducts()"', template)
+        self.assertIn("query:'',productQuery:'',newName:''", template)
+        self.assertIn("this.productQuery='';", template)
+        self.assertIn("encodeURIComponent(this.productQuery)", template)
+        load = template.split('async load(){', 1)[1].split('},async selectStore', 1)[0]
+        self.assertLess(load.index('this.offers=[];'), load.index('await api(u)'))
+
     def test_iga_location_is_shown_only_for_active_iga_source(self):
         template = (ROOT / 'app/templates/specials.html').read_text()
         self.assertIn("active==='iga'", template)
