@@ -17,6 +17,50 @@ STORES = {
     'iga': ('iga_catalogue', 'item_id', 'name'),
     'woolworths': ('woolworths_catalogue', 'stockcode', 'name'),
 }
+ALCOHOL_LABELS = {'alcohol', 'liquor', 'wine', 'beer', 'spirits', 'cider', 'premixed drinks',
+                  'gin', 'vodka', 'whisky', 'whiskey', 'liqueur'}
+
+
+def _taxonomy(classification):
+    """Return the source's merchandise path and whether it identifies alcohol."""
+    try:
+        data = json.loads(classification or '{}')
+    except (TypeError, ValueError):
+        data = {}
+    paths = data.get('primary') if isinstance(data, dict) else []
+    paths = [p for p in paths if isinstance(p, list)] if isinstance(paths, list) else []
+    labels = [str(label).strip() for path in paths for label in path if str(label).strip()]
+    retailer = data.get('retailer') if isinstance(data, dict) else {}
+    heir = retailer.get('merchandiseHeir') if isinstance(retailer, dict) else {}
+    group = heir.get('categoryGroup') if isinstance(heir, dict) else None
+    alcohol = str(group or '').casefold() == 'liquor' or any(
+        label.casefold() in ALCOHOL_LABELS for label in labels)
+    # The second breadcrumb level is the useful browse grouping (e.g. Wine,
+    # Pantry, Spirits); use the root when the source has no deeper level.
+    category = next((str(path[1]).strip() for path in paths if len(path) > 1 and str(path[1]).strip()), None)
+    if not category:
+        category = next((str(path[0]).strip() for path in paths if path and str(path[0]).strip()), None)
+    return category, alcohol, labels
+
+
+def _alcohol_sql(alias):
+    # COALESCE is essential: unknown metadata must remain in grocery/default.
+    return f"(COALESCE(lower(json_extract({alias}.classification,'$.retailer.merchandiseHeir.categoryGroup'))='liquor',0) OR EXISTS (SELECT 1 FROM json_each({alias}.classification,'$.primary') p JOIN json_each(p.value) l WHERE lower(l.value) IN ('alcohol','liquor','wine','beer','spirits','cider','premixed drinks','gin','vodka','whisky','whiskey','liqueur')))"
+
+
+def _category_sql(alias):
+    return f"EXISTS (SELECT 1 FROM json_each({alias}.classification,'$.primary') p JOIN json_each(p.value) l WHERE l.value = ?)"
+
+
+def _special_categories(db, store, where, params):
+    table = STORES[store][0]
+    data = rows(db.execute(f'SELECT DISTINCT classification FROM {table} c WHERE {where}', params))
+    labels = set()
+    for item in data:
+        category, _, _ = _taxonomy(item['classification'])
+        if category:
+            labels.add(category)
+    return sorted(labels, key=str.casefold)
 
 
 def _freshness(db, store):
@@ -73,7 +117,7 @@ def specials(db, today=None):
     return {'offers': out, 'sources': status, 'aldi_caveat': 'Prices may vary between stores and stock is limited.'}
 
 
-def specials_page(db, store, page=1, page_size=50, q='', today=None):
+def specials_page(db, store, page=1, page_size=50, q='', category='', deals='grocery', today=None):
     """Return one bounded store page, with filtering and paging performed by SQLite."""
     if store not in STORES:
         raise HTTPException(404, 'Unknown store')
@@ -106,23 +150,48 @@ def specials_page(db, store, page=1, page_size=50, q='', today=None):
         if not source['available']:
             where += ' AND 0'
         order = 'name COLLATE NOCASE'
+    search_params = []
     if search:
         pattern = '%' + q.strip().replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_') + '%'
-        params.extend((pattern, pattern))
-    total = row(db.execute(f'SELECT COUNT(*) AS n FROM {table} WHERE {where}{search}', params))['n']
+        search_params.extend((pattern, pattern))
+    category_where = where + search
+    if store == 'aldi':
+        categories = rows(db.execute(f'SELECT DISTINCT category FROM {table} WHERE {category_where} ORDER BY category', [*params, *search_params]))
+        categories = sorted({r['category'] for r in categories if r['category']}, key=str.casefold)
+    else:
+        categories = _special_categories(db, store, f"{where}{search}", [*params, *search_params])
+    deal_filter = ''
+    if store != 'aldi' and deals == 'alcohol':
+        deal_filter = f' AND {_alcohol_sql("c")}'
+    elif store != 'aldi' and deals != 'all':
+        deal_filter = f' AND NOT {_alcohol_sql("c")}'
+    filter_params = []
+    if category:
+        if store == 'aldi':
+            where += ' AND c.category=?'
+        else:
+            where += ' AND ' + _category_sql('c')
+        filter_params.append(category)
+    where += deal_filter
+    query_params = [*params, *filter_params, *search_params]
+    total = row(db.execute(f'SELECT COUNT(*) AS n FROM {table} c WHERE {where}{search}', query_params))['n']
     offset = (page - 1) * page_size
-    date_fields = 'c.offer_date,c.category,c.fetched_at AS updated_at' if store == 'aldi' else 'NULL AS offer_date,c.category,c.updated_at'
+    date_fields = 'c.offer_date,c.category,c.fetched_at AS updated_at' if store == 'aldi' else 'NULL AS offer_date,c.category,c.updated_at,c.classification'
     select = f"""SELECT CAST(c.{id_col} AS TEXT) AS offer_id,c.{item_col} AS item_id,c.brand,c.name,c.size,c.price,
         {'NULL' if store == 'aldi' else 'c.was_price'} AS was_price,c.unit_price,c.unit_measure,{date_fields},
         l.product_id
         FROM {table} c LEFT JOIN product_store_links l ON l.store=? AND l.store_item_id=CAST(c.{item_col} AS TEXT)
         WHERE {where}{search} ORDER BY {order} LIMIT ? OFFSET ?"""
-    records = rows(db.execute(select, [store, *params, page_size, offset]))
+    records = rows(db.execute(select, [store, *query_params, page_size, offset]))
     for rec in records:
+        if store != 'aldi':
+            rec['category'], rec['is_alcohol'], _ = _taxonomy(rec.pop('classification', '{}'))
+        else:
+            rec['is_alcohol'] = False
         rec.update(store=store, saving=round(rec['was_price'] - rec['price'], 2) if rec['was_price'] else None,
                    offer_state=('active' if rec.get('offer_date') == today.isoformat() else 'upcoming') if rec.get('offer_date') else None)
     pages = (total + page_size - 1) // page_size
-    return {'offers': records, 'sources': {store: source}, 'aldi_caveat': 'Prices may vary between stores and stock is limited.',
+    return {'offers': records, 'categories': categories, 'sources': {store: source}, 'aldi_caveat': 'Prices may vary between stores and stock is limited.',
             'pagination': {'page': page, 'page_size': page_size, 'total': total, 'pages': pages,
                            'has_previous': page > 1, 'has_next': offset + len(records) < total}}
 
@@ -155,10 +224,11 @@ def _special_offer(db, store, offer_id, today=None):
 
 
 @router.get('')
-def list_specials(store: str | None = None, page: int = 1, page_size: int = 50, q: str = '', db=Depends(get_db)):
+def list_specials(store: str | None = None, page: int = 1, page_size: int = 50, q: str = '',
+                  category: str = '', deals: str = 'grocery', db=Depends(get_db)):
     if store is None:
         return specials(db)
-    return specials_page(db, store, page, page_size, q)
+    return specials_page(db, store, page, page_size, q, category, deals)
 
 
 class AddSpecial(BaseModel):

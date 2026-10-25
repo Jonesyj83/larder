@@ -9,8 +9,63 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class SpecialsFlow(unittest.TestCase):
+    def test_retailer_category_and_alcohol_filters_use_catalogue_metadata(self):
+        with tempfile.TemporaryDirectory(prefix='larder-specials-taxonomy-') as data:
+            env = dict(os.environ, LARDER_DATA=data, PYTHONPATH=str(ROOT), PYTHONDONTWRITEBYTECODE='1')
+            result = subprocess.run([sys.executable, '-c', r'''
+import asyncio
+from httpx import AsyncClient, ASGITransport
+from app.main import app
+from app import db
+async def run():
+ async with AsyncClient(transport=ASGITransport(app=app),base_url='http://test',headers={'X-Requested-With':'fetch'}) as c:
+  await c.post('/api/auth/setup',json={'username':'home','password':'temporary-test-password'})
+  x=db.connect()
+  rows=[('coles_catalogue','coles_id',1,'Coles wine','{"primary":[["Liquor","Wine","Red"]],"retailer":{"merchandiseHeir":{"categoryGroup":"LIQUOR"}}}'),
+        ('coles_catalogue','coles_id',2,'Coles oats','{"primary":[["Pantry","Breakfast"]],"retailer":{"merchandiseHeir":{"categoryGroup":"GROCERY"}}}'),
+        ('coles_catalogue','coles_id',6,'Coles oats family pack','{"primary":[["Pantry","Breakfast"]],"retailer":{"merchandiseHeir":{"categoryGroup":"GROCERY"}}}'),
+        ('coles_catalogue','coles_id',5,'Wine flavoured sweets','{}'),
+        ('iga_catalogue','item_id','i1','IGA wine','{"primary":[["Grocery","Liquor","Wine"]],"retailer":{}}'),
+        ('iga_catalogue','item_id','i2','IGA oats','{"primary":[["Grocery","Pantry","Breakfast"]],"retailer":{}}'),
+        ('iga_catalogue','item_id','i6','IGA oats family pack','{"primary":[["Grocery","Pantry","Breakfast"]],"retailer":{}}'),
+        ('iga_catalogue','item_id','i5','Wine flavoured sweets','{}'),
+        ('woolworths_catalogue','stockcode',3,'Woolworths whisky','{"primary":[["Liquor","Spirits","Whisky"]],"retailer":{}}'),
+        ('woolworths_catalogue','stockcode',4,'Woolworths oats','{"primary":[["Pantry","Breakfast"]],"retailer":{}}'),
+        ('woolworths_catalogue','stockcode',6,'Woolworths oats family pack','{"primary":[["Pantry","Breakfast"]],"retailer":{}}'),
+        ('woolworths_catalogue','stockcode',5,'Wine flavoured sweets','{}')]
+  for table,key,i,name,classification in rows:
+   x.execute(f"INSERT INTO {table}({key},name,price,was_price,category,classification,updated_at) VALUES(?,?,2,4,'opaque-id',?,datetime('now'))",(i,name,classification))
+  x.commit();x.close()
+  for store in ('coles','iga','woolworths'):
+   d=(await c.get('/api/specials',params={'store':store})).json()
+   assert len(d['offers'])==3 and any(o['name']=='Wine flavoured sweets' for o in d['offers']),d
+   all_deals=(await c.get('/api/specials',params={'store':store,'deals':'all'})).json()
+   assert len(all_deals['offers'])==4,all_deals
+   alc=(await c.get('/api/specials',params={'store':store,'deals':'alcohol'})).json()
+   assert len(alc['offers'])==1,alc
+   assert any(o['category'] for o in all_deals['offers'])
+   assert alc['offers'][0]['is_alcohol'] is True
+   assert all_deals['categories']
+   choice={'coles':'Wine','iga':'Liquor','woolworths':'Spirits'}[store]
+   category=(await c.get('/api/specials',params={'store':store,'deals':'all','category':choice})).json()
+   assert len(category['offers'])==1 and category['offers'][0]['is_alcohol'],category
+   composed=(await c.get('/api/specials',params={'store':store,'deals':'all','category':choice,'q':'wine','page_size':1})).json()
+   expected=1 if store!='woolworths' else 0
+   assert composed['pagination']['total']==expected,composed
+   assert len(composed['offers'])==expected
+   first=(await c.get('/api/specials',params={'store':store,'category':'Pantry','q':'oats','page_size':1})).json()
+   second=(await c.get('/api/specials',params={'store':store,'category':'Pantry','q':'oats','page_size':1,'page':2})).json()
+   assert first['pagination']['total']==2 and first['pagination']['has_next'],first
+   assert second['pagination']['has_previous'] and len(second['offers'])==1,second
+asyncio.run(run())
+'''], cwd=ROOT, env=env, text=True, capture_output=True, timeout=60)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     def test_specials_modal_query_is_independent_and_load_clears_stale_offers(self):
         template = (ROOT / 'app/templates/specials.html').read_text()
+        for label in ('Grocery deals', 'Alcohol', 'All deals', 'All categories'):
+            self.assertIn(label, template)
+        self.assertIn("'&category='+encodeURIComponent(this.category)+'&deals='+this.dealMode", template)
         self.assertIn('x-model="query" @input.debounce.250ms="search()"', template)
         self.assertIn('x-model="productQuery" @input.debounce.200ms="searchProducts()"', template)
         self.assertIn("query:'',productQuery:'',newName:''", template)
@@ -74,13 +129,16 @@ async def run():
         paged = await c.get('/api/specials?store=coles&page=1&page_size=1&q=Retailer title')
         assert paged.status_code == 200, paged.text
         page_data = paged.json()
-        assert [x['offer_id'] for x in page_data['offers']] == ['1']
+        assert [x['offer_id'] for x in page_data['offers']] == ['1'], page_data
         assert page_data['pagination'] == {'page':1,'page_size':1,'total':1,'pages':1,'has_previous':False,'has_next':False}
         assert page_data['sources']['coles']['refreshed_at']
         aldi_page = await c.get('/api/specials?store=aldi')
         aldi_offer = next(x for x in aldi_page.json()['offers'] if x['item_id']=='aldi-sku-731')
         assert aldi_offer['offer_id']=='active:'+date.today().isoformat()
         assert aldi_offer['product_id'] == existing_product
+        assert 'Grocery Specials' in aldi_page.json()['categories']
+        aldi_category = await c.get('/api/specials', params={'store':'aldi','category':'Grocery Specials'})
+        assert [x['item_id'] for x in aldi_category.json()['offers']] == ['aldi-sku-731']
         bounded = await c.get('/api/specials?store=coles&page=1&page_size=1000')
         assert len(bounded.json()['offers']) == 60
         assert bounded.json()['pagination']['page_size'] == 60

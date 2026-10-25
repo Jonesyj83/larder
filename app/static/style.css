@@ -800,6 +800,12 @@ button.danger, .btn.danger { border-color: transparent; font-weight: 400; }
 .special-tabs { display:flex; gap:.45rem; overflow-x:auto; border-bottom:1px solid var(--line); margin:0 0 1rem; }
 .special-tabs button { flex:0 0 auto; border:0; border-bottom:2px solid transparent; background:transparent; color:var(--muted); padding:.7rem .9rem; font:inherit; cursor:pointer; }
 .special-tabs button.on { color:var(--text); border-color:var(--accent); }
+.special-filters { display:flex; align-items:center; justify-content:space-between; gap:.75rem; flex-wrap:wrap; margin:0 0 .35rem; }
+.special-deal-tabs { display:flex; gap:.25rem; flex-wrap:wrap; }
+.special-deal-tabs button { border:1px solid var(--line); border-radius:999px; background:var(--card); color:var(--muted); padding:.4rem .75rem; font:inherit; font-size:.9rem; cursor:pointer; }
+.special-deal-tabs button.on { color:var(--text); border-color:var(--accent); background:var(--surface, var(--card)); }
+.special-category { display:flex; align-items:center; gap:.5rem; color:var(--muted); font-size:.9rem; }
+.special-category select { max-width:min(17rem, 55vw); }
 .special-offers { display:grid; gap:.65rem; }
 .special-offer { display:flex; align-items:center; justify-content:space-between; gap:1rem; padding:1rem; border:1px solid var(--line); border-radius:var(--radius, 12px); background:var(--card); }
 .special-offer h2 { font-size:1.05rem; margin:.15rem 0; }
@@ -814,4 +820,4 @@ button.danger, .btn.danger { border-color: transparent; font-weight: 400; }
 .special-product-results button { text-align:left; padding:.6rem; background:transparent; color:var(--text); border:0; border-bottom:1px solid var(--line); cursor:pointer; }
 .special-review label { display:block; margin:.8rem 0; }
 .special-review input { display:block; width:100%; margin-top:.35rem; }
-@media(max-width:600px) { .special-offer { align-items:flex-start; flex-direction:column; } .special-offer .button { width:100%; } }
+@media(max-width:600px) { .special-offer { align-items:flex-start; flex-direction:column; } .special-offer .button { width:100%; } .special-filters { align-items:flex-start; flex-direction:column; } }
