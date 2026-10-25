@@ -26,6 +26,11 @@ def _freshness(db, store):
     return row(db.execute(f'SELECT MAX(updated_at) AS at FROM {table}'))
 
 
+def _iga_location(db):
+    configured = row(db.execute('SELECT location FROM iga_catalogue_store WHERE id=1'))
+    return configured['location'] if configured and configured['location'] else None
+
+
 def specials(db, today=None):
     today = today or datetime.now(ZoneInfo('Australia/Perth')).date()
     out = []
@@ -40,6 +45,8 @@ def specials(db, today=None):
                 pass
         status[store] = {'available': age is not None and -1 <= age <= 10,
                          'refreshed_at': stamp['at'] if stamp else None, 'age_days': age}
+        if store == 'iga':
+            status[store]['location'] = _iga_location(db)
         if store == 'aldi':
             records = rows(db.execute("""SELECT offer_id AS offer_id, item_id, brand, name, size, price,
                 NULL AS was_price, unit_price, unit_measure, offer_date, category, fetched_at AS updated_at
@@ -82,6 +89,8 @@ def specials_page(db, store, page=1, page_size=50, q='', today=None):
             pass
     source = {'available': age is not None and -1 <= age <= 10,
               'refreshed_at': status['at'] if status else None, 'age_days': age}
+    if store == 'iga':
+        source['location'] = _iga_location(db)
     table, id_col, _ = STORES[store]
     search = f" AND (name LIKE ? ESCAPE '\\' OR brand LIKE ? ESCAPE '\\')" if q.strip() else ''
     params = []

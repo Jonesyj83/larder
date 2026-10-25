@@ -8,6 +8,7 @@
   <div class="special-search" x-show="active!=='aldi'"><label>Search offers <input type="search" x-model="query" @input.debounce.250ms="search()" placeholder="Search this store's catalogue"></label><button type="button" @click="clearSearch()" x-show="query">Clear</button></div>
   <p class="muted" x-show="loading">Loading offers…</p><p class="notice" x-show="error" x-text="error"></p>
   <p class="notice" x-show="active==='aldi'">Prices may vary between stores and stock is limited.</p>
+  <p class="muted small" x-show="active==='iga' && sources.iga?.location" x-text="'IGA catalogue for '+sources.iga.location"></p>
   <p class="muted" x-show="!sourceAvailable() && !loading">No current cached offer data. The store catalogue may be unavailable or stale.</p>
   <p class="muted" x-show="sourceAvailable() && offers.length===0 && !loading">No reduced offers in the current catalogue.</p>
   <div class="special-offers" x-show="sourceAvailable()">

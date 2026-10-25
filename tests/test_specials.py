@@ -9,6 +9,12 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class SpecialsFlow(unittest.TestCase):
+    def test_iga_location_is_shown_only_for_active_iga_source(self):
+        template = (ROOT / 'app/templates/specials.html').read_text()
+        self.assertIn("active==='iga'", template)
+        self.assertIn("sources.iga?.location", template)
+        self.assertIn("'IGA catalogue for '+sources.iga.location", template)
+
     def test_specials_list_and_confirmed_add_preserve_generic_identity(self):
         with tempfile.TemporaryDirectory(prefix='larder-specials-') as data:
             env = dict(os.environ, LARDER_DATA=data, PYTHONPATH=str(ROOT), PYTHONDONTWRITEBYTECODE='1')
@@ -25,6 +31,7 @@ async def run():
         assert (await c.get('/api/specials')).status_code == 401
         await c.post('/api/auth/setup', json={'username':'home','password':'temporary-test-password'})
         conn = db.connect()
+        conn.execute("INSERT INTO iga_catalogue_store(id,store_id,location) VALUES(1,'configured-store','Distinctive Test Area')")
         conn.execute("INSERT INTO coles_catalogue(coles_id,name,size,price,was_price,updated_at) VALUES(1,'Retailer title','1kg',2,3,datetime('now'))")
         conn.execute("INSERT INTO coles_catalogue(coles_id,name,size,price,was_price,updated_at) VALUES(2,'No reduction','1kg',3,3,datetime('now'))")
         conn.execute("INSERT INTO coles_catalogue(coles_id,name,size,price,was_price,updated_at) VALUES(3,'Old reduction','1kg',2,3,'2020-01-01 00:00:00')")
@@ -44,6 +51,14 @@ async def run():
         conn.commit(); conn.close()
         listing = await c.get('/api/specials')
         assert listing.status_code == 200, listing.text
+        assert listing.json()['sources']['iga']['location'] == 'Distinctive Test Area'
+        iga_page = await c.get('/api/specials?store=iga')
+        assert iga_page.json()['sources']['iga']['location'] == 'Distinctive Test Area'
+        conn = db.connect()
+        conn.execute('DELETE FROM iga_catalogue_store')
+        conn.commit(); conn.close()
+        assert (await c.get('/api/specials')).json()['sources']['iga']['location'] is None
+        assert (await c.get('/api/specials?store=iga')).json()['sources']['iga']['location'] is None
         # A store request is bounded and searched in SQL; legacy listing stays usable.
         paged = await c.get('/api/specials?store=coles&page=1&page_size=1&q=Retailer title')
         assert paged.status_code == 200, paged.text
