@@ -545,8 +545,14 @@ button.danger, .btn.danger { border-color: transparent; font-weight: 400; }
 .summary-metric .value small { font-size: .95rem; font-weight: 600; color: var(--muted); margin-left: 4px; }
 .summary-metric .delta { font-size: .8rem; font-weight: 600; color: var(--muted); }
 .summary-metric .delta.bad { color: var(--bad); }
-.summary-metric.cheapest-store .store-tag { font-size: 1.05rem; font-weight: 700; color: var(--ok-strong); display: inline-flex; align-items: center; gap: 6px; }
-.summary-metric.cheapest-store .store-tag::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--ok-strong); flex-shrink: 0; }
+.order-summary { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }
+.retailer-totals { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--space-4); }
+.retailer-total { padding: var(--space-4); background: var(--card); border: 1px solid var(--edge); border-radius: var(--radius-panel); }
+.retailer-total .value { font-size: 1.2rem; }
+.comparison-note { grid-column: 1 / -1; margin: 0; }
+@media (max-width: 600px) {
+  .retailer-totals { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
 .summary-divider { width: 1px; background: var(--edge); align-self: stretch; }
 
 /* ---- Add bar ---- */

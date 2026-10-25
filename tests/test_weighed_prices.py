@@ -124,7 +124,7 @@ near(page.itemCost({amount:1}, offers[3]), 9.495);
 near(page.itemCost({amount:100,unit:'g'}, offers[3]), 1.899);
 page.items = [{product_id:1,amount:100,unit:'g',links:[ham]}];
 near(page.splitTotal, 1.99);
-near(page.storeTotals[0].total, 1.99);
+near(page.storeTotals.find(t => t.store === 'woolworths').total, 1.99);
 near(page.bestSingleStore.total, 1.99);
 const legacy = {store:'woolworths',size:'per 100g',latest_check:{price:19.9,unit_price:19.9,unit_measure:'1KG'}};
 near(page.itemCost({amount:1},legacy),1.99);
@@ -135,6 +135,8 @@ assert.equal(page.offerPrice(packed),'$1.99');
 const unknownWeight = {store:'coles',latest_check:{price:10,price_basis:{per_kg:10,rate_price:true}}};
 assert.equal(page.itemCost({amount:1}, unknownWeight), null);
 page.items = [{product_id:1,amount:1,links:[unknownWeight]}];
-assert.equal(page.storeTotals.length, 0);
+assert.equal(page.storeTotals.length, 4);
+assert.ok(page.storeTotals.every(t => t.count === 0 && t.total === 0));
+assert.equal(page.bestSingleStore, null);
 assert.equal(page.splitTotal, 0);
 ''')

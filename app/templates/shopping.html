@@ -10,29 +10,29 @@
     <span x-text="quantityHint ? 'You usually get ' + quantityHint.typical_amount + ' ' + (quantityHint.typical_unit || '') + ' of ' + quantityHint.label : ''"></span>
     <button type="button" class="small" @click="acceptQuantityHint()">Use usual quantity</button>
   </p>
-  <section class="summary-strip" aria-label="List summary" x-show="items.length">
+  <section class="summary-strip order-summary" aria-label="List summary" x-show="items.length">
     <div class="summary-metric">
-      <span class="label">Estimated total</span>
-      <span class="value" x-text="money(estimatedTotal)"></span>
-      <span class="delta" x-show="pricedItems.length" x-text="matchedCount + ' / ' + pricedItems.length + ' priced'"></span>
+      <span class="label">Cheapest available mix</span>
+      <span class="value" x-text="splitCount ? money(estimatedTotal) : '—'"></span>
+      <span class="delta">Buying each item at its cheapest available store</span>
+      <span class="delta" x-text="splitCount + '/' + items.length + ' items priced'"></span>
     </div>
-    <div class="summary-divider"></div>
-    <div class="summary-metric cheapest-store" x-show="bestSingleStore">
-      <span class="label">Cheapest if bought at one store</span>
-      <span class="store-tag" x-text="bestSingleStore ? (storeName(bestSingleStore.store) + ' — ' + money(bestSingleStore.total)) : ''"></span>
-      <span class="delta" x-show="splitSavings > 0.004" x-text="'Splitting across stores saves ' + money(splitSavings) + ' more'"></span>
-    </div>
-    <div class="summary-divider"></div>
     <div class="summary-metric">
       <span class="label">Items</span>
       <span class="value"><span x-text="items.length"></span> <small x-text="'· ' + doneCount + ' ticked off'"></small></span>
+      <span class="delta" x-text="matchedCount + '/' + items.length + ' matched to a store'"></span>
     </div>
-    <div class="summary-divider"></div>
-    <div class="summary-metric">
-      <span class="label">Matched to a store price</span>
-      <span class="value"><span x-text="matchedCount"></span> <small x-text="'/ ' + pricedItems.length"></small></span>
-      <span class="delta bad" x-show="pricedItems.length - matchedCount > 0" x-text="(pricedItems.length - matchedCount) + ' need matching'"></span>
+    <div class="retailer-totals">
+      <template x-for="store in storeTotals" :key="store.store">
+        <div class="summary-metric retailer-total">
+          <span class="label" x-text="storeName(store.store)"></span>
+          <span class="value" x-text="store.count ? money(store.total) : '—'"></span>
+          <span class="delta" x-text="store.count + '/' + items.length + ' items priced'"></span>
+          <span class="delta" x-show="!store.enabled" x-text="store.available ? 'Disabled' : 'Unavailable'"></span>
+        </div>
+      </template>
     </div>
+    <p class="comparison-note muted small" x-text="comparisonText"></p>
   </section>
 
   <form class="add-bar" @submit.prevent="add()">
@@ -248,7 +248,7 @@ function shoppingPage() {
     get doneCount() { return this.items.filter(i => i.done).length; },
     get matchedCount() { return this.pricedItems.filter(i => this.priceLinks(i).length).length; },
     itemCost(i, link) {
-      return this.offerCost(i, link);
+      return link ? this.offerCost(i, link) : null;
     },
     get splitTotal() {
       let total = 0;
@@ -259,28 +259,34 @@ function shoppingPage() {
       return total;
     },
     get estimatedTotal() { return this.splitTotal; },
+    get splitCount() {
+      return this.pricedItems.filter(i => this.priceLinks(i).some(l => this.itemCost(i, l) != null)).length;
+    },
     get storeTotals() {
-      const totals = {};
-      for (const s of this.enabledStores) totals[s.store] = {store: s.store, total: 0, count: 0};
-      for (const i of this.pricedItems) {
-        for (const link of this.priceLinks(i)) {
-          const cost = this.itemCost(i, link);
-          if (cost == null || !totals[link.store]) continue;
-          totals[link.store].total += cost;
-          totals[link.store].count += 1;
-        }
-      }
-      return Object.values(totals).filter(t => t.count > 0);
+      return ['aldi', 'coles', 'iga', 'woolworths'].map(store => {
+        const setting = this.stores.find(s => s.store === store);
+        const costs = setting?.enabled ? this.pricedItems.map(i => this.itemCost(i, this.storeLink(i, store))).filter(p => p != null) : [];
+        return {store, available: !!setting, enabled: !!setting?.enabled,
+          total: costs.reduce((sum, cost) => sum + cost, 0), count: costs.length};
+      });
     },
     get bestSingleStore() {
-      const totals = this.storeTotals;
-      if (!totals.length) return null;
-      const maxCount = Math.max(...totals.map(t => t.count));
-      return totals.filter(t => t.count === maxCount).sort((a, b) => a.total - b.total)[0];
+      // Each store's priced items are a subset of the mix's priced items.
+      // Equal nonzero coverage therefore means exactly the same items.
+      if (!this.splitCount) return null;
+      return this.storeTotals.filter(t => t.count === this.splitCount)
+        .sort((a, b) => a.total - b.total)[0] || null;
     },
     get splitSavings() {
-      if (!this.bestSingleStore) return 0;
-      return this.bestSingleStore.total - this.splitTotal;
+      return this.bestSingleStore ? Math.max(0, this.bestSingleStore.total - this.splitTotal) : 0;
+    },
+    get comparisonText() {
+      const best = this.bestSingleStore;
+      if (!best) return 'A fair single-store comparison is not available yet.';
+      const coverage = ' for the same ' + this.splitCount + '/' + this.items.length + ' items priced';
+      return this.splitSavings > 0.004
+        ? 'Mix saves ' + this.money(this.splitSavings) + ' vs ' + this.storeName(best.store) + coverage + '.'
+        : 'No extra savings from mixing stores vs ' + this.storeName(best.store) + coverage + '.';
     },
     step(i, delta) {
       const next = Math.max(1, (Number(i.amount) || 0) + delta);

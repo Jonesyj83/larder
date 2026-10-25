@@ -288,6 +288,58 @@ const onions = {store_name:'Brown Onions per kg', latest_check:{price:2.49, unit
 assert.equal(page.itemCost({amount:2}, onions), 4.98);
 ''')
 
+    def test_retailer_totals_and_fair_mix_savings(self):
+        template = (ROOT / 'app/templates/shopping.html').read_text()
+        self.assertIn('x-for="store in storeTotals"', template)
+        self.assertIn('Buying each item at its cheapest available store', template)
+        self.run_logic('shopping.html', r'''
+const page = shoppingPage();
+const stores = ['aldi', 'coles', 'iga', 'woolworths'];
+page.stores = stores.map(store => ({store, enabled:1}));
+const item = (id, amount, prices) => ({id, product_id:id, amount,
+  links: stores.map((store, index) => ({store, latest_check:{price:prices[index]}}))});
+page.items = [item(1, 2, [1, 3, 4, 2]), item(2, 1, [5, 1, 3, 4])];
+assert.deepEqual(page.storeTotals.map(t => [t.store, t.total, t.count]),
+  [['aldi',7,2], ['coles',7,2], ['iga',11,2], ['woolworths',8,2]]);
+assert.equal(page.splitTotal, 3);
+assert.equal(page.splitCount, 2);
+assert.equal(page.splitSavings, 4);
+assert.match(page.comparisonText, /Mix saves \$4.00.*same 2\/2 items priced/);
+// A cheaper partial store must not become the comparison basket.
+page.items[1].links[0].latest_check.price = null;
+assert.equal(page.storeTotals[0].total, 2);
+assert.equal(page.storeTotals[0].count, 1);
+assert.equal(page.bestSingleStore.store, 'coles');
+assert.equal(page.splitSavings, 4);
+page.items.push({id:3, product_id:3, amount:1, links:[]});
+assert.equal(page.splitSavings, 4);
+assert.match(page.comparisonText, /same 2\/3 items priced/);
+// Different subsets of equal size do not cover the mix.
+page.items = [item(1, 1, [1,null,null,null]), item(2, 1, [null,2,null,null])];
+assert.equal(page.splitCount, 2);
+assert.equal(page.bestSingleStore, null);
+assert.equal(page.splitSavings, 0);
+assert.match(page.comparisonText, /fair single-store comparison is not available/);
+// Missing free-text and unpriced rows remain visible in coverage.
+page.items = [item(1, 1, [0,2,null,null]), item(2, 1, [null,null,null,null]), {id:3,amount:1}];
+assert.equal(page.splitCount, 1);
+assert.equal(page.splitTotal, 0);
+assert.equal(page.splitSavings, 0);
+assert.match(page.comparisonText, /No extra savings.*same 1\/3 items priced/);
+page.stores[0].enabled = 0;
+page.stores.pop();
+assert.equal(page.storeTotals.length, 4);
+assert.deepEqual(page.storeTotals[0], {store:'aldi',available:true,enabled:false,total:0,count:0});
+assert.deepEqual(page.storeTotals[3], {store:'woolworths',available:false,enabled:false,total:0,count:0});
+assert.equal(page.splitTotal, 2);
+page.items = [item(1, 1, [null,null,null,null])];
+assert.equal(page.splitCount, 0);
+assert.equal(page.bestSingleStore, null);
+assert.ok(page.storeTotals.every(t => t.count === 0));
+page.items = [];
+assert.equal(page.bestSingleStore, null);
+''')
+
     def test_price_response_has_no_quantity_conversion(self):
         from app import db as database
         from app.routes import pricing

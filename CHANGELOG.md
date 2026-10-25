@@ -4,6 +4,8 @@ What's changed, newest first. Not bothering with version numbers yet, just dates
 
 ## 2026-10-25
 
+- The Order list now shows totals and price coverage for all four stores, plus
+  savings from mixing stores only when the comparison covers the same items.
 - The Order list still compares prices. Choosing a store match sends the item to one
   of the fixed Aldi, Coles, IGA or Woolworths lists; custom lists are unchanged.
 - Moving or ticking an item no longer counts as a purchase. "Got it" records the
