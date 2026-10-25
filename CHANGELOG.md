@@ -4,6 +4,8 @@ What's changed, newest first. Not bothering with version numbers yet, just dates
 
 ## 2026-10-25
 
+- Store search now ranks full word and pack-count matches ahead of partial results.
+  Woolworths beef pie searches no longer put apple pies near the top.
 - Price-history chart uses distinct retailer colours and line/point styles, including when histories overlap.
 - Order list retailer tiles sit further left beside a taller landscape price graph;
   tablet rows stack cleanly with all controls available.

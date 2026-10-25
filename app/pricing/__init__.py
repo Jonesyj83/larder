@@ -167,6 +167,7 @@ def _catalogue_lookup(store, query, limit=None, conn=None, postcode=""):
     query, _ = _query_pack(query)
     words = sorted(name_words(query, singular=False))
     scoring_words = name_words(query)
+    wanted_pack = pack_size(query)
     if not words:
         return []
     if limit is None:
@@ -207,13 +208,21 @@ def _catalogue_lookup(store, query, limit=None, conn=None, postcode=""):
         conn.create_function("matching_coverage", 2,
                              lambda name, brand: len(scoring_words &
                                  (name_words(name or "") | name_words(brand or ""))))
+        def matching_pack(name, size):
+            if not wanted_pack:
+                return 0
+            available = pack_size((name or '') + ' ' + (size or ''))
+            return int(all(available.get(dimension) == value
+                           for dimension, value in wanted_pack.items()))
+
+        conn.create_function("matching_pack", 2, matching_pack)
         found = conn.execute(
             f"WITH candidates AS MATERIALIZED (SELECT c.{id_field} AS item_id, c.name, c.brand, c.size, c.price, "
-            f"c.was_price, c.unit_price, c.unit_measure, {basis_sql} AS price_basis, {classification_sql} AS classification, {label_sql}, matching_coverage(c.name,c.brand) AS coverage, "
+            f"c.was_price, c.unit_price, c.unit_measure, {basis_sql} AS price_basis, {classification_sql} AS classification, {label_sql}, matching_coverage(c.name,c.brand) AS coverage, matching_pack(c.name,c.size) AS pack_match, "
             f"bm25({index}) AS retrieval_rank FROM {index} "
             f"JOIN {table} c ON c.rowid={index}.rowid "
-            f"WHERE {index} MATCH ? ORDER BY coverage DESC, matching_length(c.name), "
-            f"c.rowid LIMIT ?) SELECT * FROM candidates ORDER BY retrieval_rank, item_id", (" OR ".join(terms), limit)).fetchall()
+            f"WHERE {index} MATCH ? ORDER BY coverage DESC, pack_match DESC, matching_length(c.name), "
+            f"c.rowid LIMIT ?) SELECT * FROM candidates ORDER BY coverage DESC, pack_match DESC, retrieval_rank, item_id", (" OR ".join(terms), limit)).fetchall()
         if not found and not (store == "aldi" and _aldi_equivalent(query)):
             # Porter is not a spelling corrector. Trigrams can surface a
             # misspelled title, but never change the words selection checks.
