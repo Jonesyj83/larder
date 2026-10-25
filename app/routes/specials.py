@@ -294,9 +294,14 @@ def special_product_candidates(store: str, offer_id: str, db=Depends(get_db)):
     terms.update(t for t in re.findall(r'[a-z]+', (offer.get('size') or '').casefold()) if len(t) > 2)
     if not terms:
         return {'products': []}
+    conflicting = {item['product_id'] for item in rows(db.execute(
+        'SELECT product_id FROM product_store_links WHERE store=? AND store_item_id<>?',
+        (store, str(offer['item_id']))))}
     products = rows(db.execute("SELECT id,name FROM products ORDER BY name COLLATE NOCASE"))
     ranked = []
     for product in products:
+        if product['id'] in conflicting:
+            continue
         product_terms = set(re.findall(r'[a-z]+', product['name'].casefold()))
         overlap = terms & product_terms
         if overlap:
@@ -339,6 +344,10 @@ def add_special(data: AddSpecial, db=Depends(get_db), user=Depends(current_user)
                                   (data.product_name.strip(),)))
         if existing:
             product_id = existing['id']
+            conflict = row(db.execute('SELECT 1 FROM product_store_links WHERE product_id=? AND store=?',
+                                      (product_id, data.store)))
+            if conflict:
+                raise HTTPException(409, 'This household product already has a different match for this store.')
         else:
             unit = row(db.execute("SELECT id FROM units WHERE name='each' COLLATE NOCASE ORDER BY id LIMIT 1"))
             if not unit:

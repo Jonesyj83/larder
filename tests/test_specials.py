@@ -1,10 +1,8 @@
 import os
 import subprocess
 import sys
-import shutil
 import tempfile
 import unittest
-from unittest.mock import patch
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -120,6 +118,8 @@ asyncio.run(run())
         self.assertIn('x-model="productQuery" @input.debounce.200ms="searchProducts()"', template)
         self.assertIn("query:'',productQuery:'',newName:''", template)
         self.assertIn("this.productQuery='';", template)
+        self.assertIn("this.newName=o.name||''", template)
+        self.assertIn("'/api/specials/'+encodeURIComponent(o.store)+'/'+encodeURIComponent(String(o.offer_id))+'/products'", template)
         self.assertIn("encodeURIComponent(this.productQuery)", template)
         load = template.split('async load(){', 1)[1].split('},async selectStore', 1)[0]
         self.assertLess(load.index('this.offers=[];'), load.index('await api(u)'))
@@ -131,10 +131,7 @@ asyncio.run(run())
         self.assertIn("'IGA catalogue for '+sources.iga.location", template)
 
     def test_specials_list_and_confirmed_add_preserve_generic_identity(self):
-        data = '/home/jonesy/.hermes/cache/scratch/larder-specials-add-product-tests'
-        shutil.rmtree(data, ignore_errors=True)
-        os.makedirs(data, exist_ok=True)
-        with patch.dict(os.environ, {'LARDER_DATA': data}):
+        with tempfile.TemporaryDirectory(prefix='larder-specials-') as data:
             env = dict(os.environ, LARDER_DATA=data, PYTHONPATH=str(ROOT), PYTHONDONTWRITEBYTECODE='1')
             result = subprocess.run([sys.executable, '-c', r'''
 import asyncio
@@ -166,8 +163,11 @@ async def run():
         conn.execute("INSERT INTO woolworths_catalogue(stockcode,name,size,price,was_price,updated_at) VALUES(88,'Retailer oats','1kg',4,5,datetime('now'))")
         conn.execute("INSERT INTO woolworths_catalogue(stockcode,name,size,price,was_price,updated_at) VALUES(89,'Woolworths 6 Pack Beef Sausages 505g','505g',5,7,datetime('now'))")
         sausage_product=conn.execute("INSERT INTO products(name,unit_id) VALUES('sausages',?)",(unit,)).lastrowid
+        conflict_product=conn.execute("INSERT INTO products(name,unit_id) VALUES('Conflicting household product',?)",(unit,)).lastrowid
         conn.execute("INSERT INTO product_store_links(product_id,store,store_item_id,store_name,size) VALUES(?, 'woolworths','88','Retailer oats','1kg')",(existing_product,))
         conn.execute("INSERT INTO product_store_links(product_id,store,store_item_id,store_name,size) VALUES(?, 'aldi','aldi-sku-731','Farmdale oats','1kg')",(existing_product,))
+        conn.execute("INSERT INTO product_store_links(product_id,store,store_item_id,store_name,size) VALUES(?, 'coles','4','Retailer item 04','1kg')",(sausage_product,))
+        conflict_link=conn.execute("INSERT INTO product_store_links(product_id,store,store_item_id,store_name,size) VALUES(?, 'coles','5','Retailer item 05','1kg')",(conflict_product,)).lastrowid
         order_list=conn.execute("SELECT id FROM shopping_lists WHERE kind='order'").fetchone()[0]
         existing_order_item=conn.execute("INSERT INTO shopping_list(product_id,amount,list_id) VALUES(?,1,?)",(existing_product,order_list)).lastrowid
         conn.commit(); conn.close()
@@ -209,6 +209,8 @@ async def run():
         sausage_offer = sausage_offer.json()['offers'][0]
         candidates = await c.get('/api/specials/' + sausage_offer['store'] + '/' + sausage_offer['offer_id'] + '/products')
         assert candidates.status_code == 200 and any(p['id']==sausage_product for p in candidates.json()['products']), candidates.text
+        coles_candidates = await c.get('/api/specials/coles/1/products')
+        assert coles_candidates.status_code == 200 and all(p['id']!=sausage_product for p in coles_candidates.json()['products']), coles_candidates.text
         selected = await c.post('/api/specials/add', json={'store':'woolworths','offer_id':sausage_offer['offer_id'],'product_id':sausage_product})
         assert selected.status_code == 200 and selected.json()['product_id']==sausage_product, selected.text
         assert oats['product_id'] == existing_product
@@ -219,9 +221,19 @@ async def run():
             'product_name':'Woolworths 6 Pack Beef Sausages 505g','create_product':True})
         assert added.status_code == 200, added.text
         assert added.json()['outcome'] == 'added'
-        exact_added = await c.post('/api/specials/add', json={'store':'coles','offer_id':'4',
+        exact_added = await c.post('/api/specials/add', json={'store':'coles','offer_id':'6',
             'product_name':' exact reusable product ','create_product':True})
         assert exact_added.status_code == 200 and exact_added.json()['product_id']==exact_product, exact_added.text
+        check_conn=db.connect()
+        checks_before=check_conn.execute('SELECT count(*) FROM store_price_checks WHERE link_id=?',(conflict_link,)).fetchone()[0]
+        check_conn.close()
+        conflicting_add = await c.post('/api/specials/add', json={'store':'coles','offer_id':'7',
+            'product_name':'Conflicting household product','create_product':True})
+        assert conflicting_add.status_code == 409, conflicting_add.text
+        check_conn=db.connect()
+        assert check_conn.execute('SELECT count(*) FROM store_price_checks WHERE link_id=?',(conflict_link,)).fetchone()[0] == checks_before
+        assert check_conn.execute('SELECT count(*) FROM shopping_list').fetchone()[0] == 4
+        check_conn.close()
         reused=await c.post('/api/specials/add',json={'store':'woolworths','offer_id':'88'})
         assert reused.status_code==200 and reused.json()['product_id']==existing_product
         conn = db.connect()
