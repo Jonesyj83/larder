@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field
 
 from ..auth import current_user
 from ..db import get_db, row, rows
-from .shopping import add_item, resolve_list
+from .shopping import add_item, record_source, resolve_list
 from .pricing import check_product
 
 router = APIRouter(prefix='/api/specials', tags=['specials'], dependencies=[Depends(current_user)])
@@ -127,6 +127,8 @@ def add_special(data: AddSpecial, db=Depends(get_db), user=Depends(current_user)
             ORDER BY id LIMIT 1""", (product_id,list_id)))
         if already:
             outcome, item_id = 'already_on_order', already['id']
+            db.execute('UPDATE shopping_list SET store_snapshot=? WHERE id=?', (store_snapshot, item_id))
+            record_source(db, item_id, 'special', data.offer_id, data.store, 1, user['id'])
         else:
             item_id = add_item(db, product_id, 1, name='', user_id=user['id'], source='special',
                 source_ref=data.offer_id, source_label=data.store, list_id=list_id,

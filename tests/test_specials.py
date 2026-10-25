@@ -37,6 +37,8 @@ async def run():
         existing_product=conn.execute("INSERT INTO products(name,unit_id) VALUES('Existing generic oats',?)",(unit,)).lastrowid
         conn.execute("INSERT INTO woolworths_catalogue(stockcode,name,size,price,was_price,updated_at) VALUES(88,'Retailer oats','1kg',4,5,datetime('now'))")
         conn.execute("INSERT INTO product_store_links(product_id,store,store_item_id,store_name,size) VALUES(?, 'woolworths','88','Retailer oats','1kg')",(existing_product,))
+        order_list=conn.execute("SELECT id FROM shopping_lists WHERE kind='order'").fetchone()[0]
+        existing_order_item=conn.execute("INSERT INTO shopping_list(product_id,amount,list_id) VALUES(?,1,?)",(existing_product,order_list)).lastrowid
         conn.commit(); conn.close()
         listing = await c.get('/api/specials')
         assert listing.status_code == 200, listing.text
@@ -53,6 +55,10 @@ async def run():
         reused=await c.post('/api/specials/add',json={'store':'woolworths','offer_id':'88'})
         assert reused.status_code==200 and reused.json()['product_id']==existing_product
         conn = db.connect()
+        existing = conn.execute('SELECT store_snapshot FROM shopping_list WHERE id=?',(existing_order_item,)).fetchone()
+        assert existing['store_snapshot'] and '"store": "woolworths"' in existing['store_snapshot'] and '"price": 4.0' in existing['store_snapshot']
+        source = conn.execute('SELECT kind,source_ref,label,amount FROM shopping_sources WHERE item_id=?',(existing_order_item,)).fetchone()
+        assert tuple(source) == ('special','88','woolworths',1)
         p = conn.execute('SELECT name FROM products WHERE id=?',(added.json()['product_id'],)).fetchone()
         item = conn.execute('SELECT product_id,list_id,display_name FROM shopping_list WHERE product_id=?',(added.json()['product_id'],)).fetchone()
         link = conn.execute('SELECT store,store_item_id FROM product_store_links WHERE product_id=?',(added.json()['product_id'],)).fetchone()
