@@ -28,6 +28,21 @@ WOOLWORTHS_CATEGORY_LABELS = {
     '1_2432B58': 'Cleaning & Maintenance', '1_717A94B': 'Baby',
     '1_61D6FEB': 'Pet', '1_DEA3ED5': 'Home & Lifestyle',
 }
+COLES_CATEGORY_LABELS = {
+    'health-beauty': 'Health & beauty', 'pantry': 'Pantry', 'liquorland': 'Liquorland',
+    'chips-chocolates-snacks': 'Chips, chocolate & snacks', 'health-dietary': 'Health & dietary',
+    'drinks': 'Drinks', 'home-garden': 'Home & garden', 'international-foods': 'International foods',
+    'cleaning-laundry': 'Cleaning & laundry', 'pet': 'Pet', 'dairy-eggs-fridge': 'Dairy, eggs & fridge',
+    'frozen': 'Frozen', 'baby': 'Baby', 'meat-seafood': 'Meat & seafood', 'deli': 'Deli',
+    'bakery': 'Bakery', 'big-pack-value': 'Big pack value',
+}
+IGA_CATEGORY_LABELS = {
+    'pantry': 'Pantry', 'drinks': 'Drinks', 'household': 'Household',
+    'health_and_beauty': 'Health & beauty', 'dairy_eggs_and_fridge': 'Dairy, eggs & fridge',
+    'frozen': 'Frozen', 'pet': 'Pet', 'bakery': 'Bakery', 'liquor_food': 'Liquor',
+    'baby': 'Baby', 'fruit_and_vegetable': 'Fruit & vegetables',
+    'meat_seafood_and_deli': 'Meat, seafood & deli',
+}
 
 
 def _taxonomy(classification, native_category='', store=''):
@@ -69,12 +84,12 @@ def _native_category_label(value, store):
     """Format a source category for display without changing its filter value."""
     value = str(value or '').strip()
     if store == 'woolworths':
-        return WOOLWORTHS_CATEGORY_LABELS.get(value, value)
-    if store == 'coles' and value.casefold() == 'liquorland':
-        return 'Liquorland'
-    if store == 'iga' and value.casefold().replace('_', ' ') == 'liquor food':
-        return 'Liquor'
-    return ' '.join(part.capitalize() for part in value.replace('_', ' ').split())
+        return WOOLWORTHS_CATEGORY_LABELS.get(value, 'Other')
+    if store == 'coles':
+        return COLES_CATEGORY_LABELS.get(value.casefold(), value.replace('-', ' ').replace('_', ' ').title())
+    if store == 'iga':
+        return IGA_CATEGORY_LABELS.get(value.casefold(), value.replace('_', ' ').replace('-', ' ').title())
+    return value
 
 
 def _alcohol_sql(alias, store):
@@ -91,8 +106,8 @@ def _special_categories(db, store, where, params, deals):
     deal_filter = '' if deals == 'all' else (' AND ' if where else ' WHERE ') + (_alcohol_sql('c', store) if deals == 'alcohol' else f'NOT {_alcohol_sql("c", store)}')
     data = rows(db.execute(f'SELECT DISTINCT c.category FROM {table} c WHERE {where}{deal_filter}', params))
     values = {str(item['category']).strip() for item in data if item['category'] and str(item['category']).strip()}
-    return [{'value': value, 'label': _native_category_label(value, store)}
-            for value in sorted(values, key=str.casefold)]
+    options = [{'value': value, 'label': _native_category_label(value, store)} for value in values]
+    return sorted(options, key=lambda item: item['label'].casefold())
 
 
 def _freshness(db, store):

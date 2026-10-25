@@ -27,6 +27,21 @@ class SpecialsFlow(unittest.TestCase):
         self.assertEqual(set(WOOLWORTHS_CATALOGUE_CATEGORIES), set(expected))
         self.assertEqual(WOOLWORTHS_CATEGORY_LABELS, expected)
 
+    def test_native_category_labels_are_readable_and_not_identifiers(self):
+        from app.routes.specials import _native_category_label
+
+        expected = [
+            ('health-beauty', 'coles', 'Health & beauty'),
+            ('chips-chocolates-snacks', 'coles', 'Chips, chocolate & snacks'),
+            ('Dairy_Eggs_and_Fridge', 'iga', 'Dairy, eggs & fridge'),
+            ('Fruit_and_Vegetable', 'iga', 'Fruit & vegetables'),
+            ('1_8E4DA6F', 'woolworths', 'Beer, Wine & Spirits'),
+            ('1_NEWID', 'woolworths', 'Other'),
+        ]
+        for value, store, label in expected:
+            with self.subTest(store=store, value=value):
+                self.assertEqual(_native_category_label(value, store), label)
+
     def test_retailer_category_and_alcohol_filters_use_catalogue_metadata(self):
         with tempfile.TemporaryDirectory(prefix='larder-specials-taxonomy-') as data:
             env = dict(os.environ, LARDER_DATA=data, PYTHONPATH=str(ROOT), PYTHONDONTWRITEBYTECODE='1')
@@ -67,6 +82,8 @@ async def run():
    assert alc['offers'][0]['is_alcohol'] is True
    assert all_deals['categories']
    assert len(all_deals['categories'])==2 and all(isinstance(item,dict) and set(item)=={'value','label'} for item in all_deals['categories']),all_deals['categories']
+   category_labels=[item['label'] for item in all_deals['categories']]
+   assert category_labels==sorted(category_labels,key=str.casefold),all_deals['categories']
    pantry_value={'coles':'pantry','iga':'pantry','woolworths':'1_39FD49C'}[store]
    alcohol_value={'coles':'liquorland','iga':'Liquor_Food','woolworths':'1_8E4DA6F'}[store]
    assert {item['value'] for item in d['categories']}=={pantry_value},d['categories']
