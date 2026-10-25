@@ -4,6 +4,8 @@ What's changed, newest first. Not bothering with version numbers yet, just dates
 
 ## 2026-10-25
 
+- Order list matches now fit into two compact lines, with right-aligned prices
+  and pack sizes kept visible beside truncated product names.
 - Order list store tiles now show the matched product, pack size and price, and
   clearly label similar alternatives and missing matches.
 - The Order list now shows totals and price coverage for all four stores, plus

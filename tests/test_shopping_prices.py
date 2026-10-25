@@ -133,6 +133,55 @@ assert.equal(calls.length, 0);
 })().catch(e => {console.error(e); process.exit(1);});
 '''.replace('ARIA_EXPRESSION', aria))
 
+    def test_order_tiles_keep_price_in_header_and_size_beside_name(self):
+        from html.parser import HTMLParser
+
+        class TileParser(HTMLParser):
+            def __init__(self):
+                super().__init__()
+                self.stack = []
+                self.parents = {}
+
+            def handle_starttag(self, tag, attrs):
+                if tag != 'span':
+                    return
+                classes = dict(attrs).get('class', '').split()
+                for name in classes:
+                    self.parents[name] = list(self.stack)
+                self.stack.append(classes)
+
+            def handle_endtag(self, tag):
+                if tag == 'span':
+                    self.stack.pop()
+
+        template = (ROOT / 'app/templates/shopping.html').read_text()
+        tile = template.split('class="store-chip"', 1)[1].split('</button>', 1)[0]
+        parser = TileParser()
+        parser.feed(tile)
+        self.assertIn(['store-chip-heading'], parser.parents['store-price'])
+        for name in ('store-match-label', 'store-match-size'):
+            self.assertIn(['store-chip-product'], parser.parents[name])
+        self.assertEqual(tile.count('class="store-price"'), 1)
+        self.assertIn("'is-matched'", tile)
+        self.assertIn('style.css?v=19', (ROOT / 'app/templates/base.html').read_text())
+
+    def test_compact_order_fixture_exercises_match_states_and_pack_formats(self):
+        fixture = json.loads((ROOT / 'tests/fixtures/compact_order_tiles.json').read_text())
+        self.run_logic('shopping.html', "const fixture = " + json.dumps(fixture) + r'''
+const page = shoppingPage();
+page.stores = ['aldi', 'coles', 'iga', 'woolworths'].map(store => ({store, enabled:1}));
+page.items = fixture;
+assert.equal(page.storeMatchName(fixture[0], 'woolworths'), 'No match yet');
+assert.equal(page.storeMatchStatus(fixture[1], 'woolworths'), 'Similar');
+assert.ok(page.storeLink(fixture[1], 'woolworths').needs_review);
+assert.equal(page.offerSize(fixture[1].links[0]), '1.1kg-1.8kg');
+assert.equal(page.offerSize(fixture[1].links[1]), 'Sold by weight');
+assert.equal(page.storeTotals.length, 4);
+assert.equal(page.splitCount, 2);
+assert.equal(page.splitTotal, 6.49);
+assert.deepEqual(page.storeTotals.map(t => t.count), [2,2,1,1]);
+''')
+
     def test_catalogue_titles_only_remove_unintentional_trailing_repeats(self):
         self.run_logic('shopping.html', r'''
 const page = shoppingPage();
