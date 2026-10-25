@@ -108,17 +108,19 @@ asyncio.run(run())
 '''], cwd=ROOT, env=env, text=True, capture_output=True, timeout=60)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
-    def test_specials_modal_query_is_independent_and_load_clears_stale_offers(self):
+    def test_specials_direct_add_has_no_product_chooser(self):
         template = (ROOT / 'app/templates/specials.html').read_text()
         for label in ('Everyday deals', 'Alcohol', 'All deals', 'All categories'):
             self.assertIn(label, template)
         self.assertIn("'&category='+encodeURIComponent(this.category)+'&deals='+this.dealMode", template)
         self.assertIn(':value="item.value" x-text="item.label"', template)
         self.assertIn('x-model="query" @input.debounce.250ms="search()"', template)
-        self.assertIn('x-model="productQuery" @input.debounce.200ms="searchProducts()"', template)
-        self.assertIn("query:'',productQuery:'',newName:''", template)
-        self.assertIn("this.productQuery='';", template)
-        self.assertIn("encodeURIComponent(this.productQuery)", template)
+        self.assertNotIn('specials-review', template)
+        self.assertNotIn('productQuery', template)
+        self.assertNotIn('/products\'', template)
+        self.assertIn("@click=\"startAdd(offer)\"", template)
+        self.assertIn(":disabled=\"adding[offer.store+':'+offer.offer_id]\"", template)
+        self.assertIn("'/api/specials/add'", template)
         load = template.split('async load(){', 1)[1].split('},async selectStore', 1)[0]
         self.assertLess(load.index('this.offers=[];'), load.index('await api(u)'))
 
@@ -128,7 +130,7 @@ asyncio.run(run())
         self.assertIn("sources.iga?.location", template)
         self.assertIn("'IGA catalogue for '+sources.iga.location", template)
 
-    def test_specials_list_and_confirmed_add_preserve_generic_identity(self):
+    def test_specials_list_and_direct_add_preserve_order_identity(self):
         with tempfile.TemporaryDirectory(prefix='larder-specials-') as data:
             env = dict(os.environ, LARDER_DATA=data, PYTHONPATH=str(ROOT), PYTHONDONTWRITEBYTECODE='1')
             result = subprocess.run([sys.executable, '-c', r'''
@@ -145,11 +147,12 @@ async def run():
         await c.post('/api/auth/setup', json={'username':'home','password':'temporary-test-password'})
         conn = db.connect()
         conn.execute("INSERT INTO iga_catalogue_store(id,store_id,location) VALUES(1,'configured-store','Distinctive Test Area')")
-        conn.execute("INSERT INTO coles_catalogue(coles_id,name,size,price,was_price,updated_at) VALUES(1,'Retailer title','1kg',2,3,datetime('now'))")
+        conn.execute("INSERT INTO coles_catalogue(coles_id,name,size,price,was_price,updated_at) VALUES(1,'Woolworths 6 Pack Beef Sausages 505g','505g',2,3,datetime('now'))")
         conn.execute("INSERT INTO coles_catalogue(coles_id,name,size,price,was_price,updated_at) VALUES(2,'No reduction','1kg',3,3,datetime('now'))")
         conn.execute("INSERT INTO coles_catalogue(coles_id,name,size,price,was_price,updated_at) VALUES(3,'Old reduction','1kg',2,3,'2020-01-01 00:00:00')")
         for i in range(4, 70):
-            conn.execute("INSERT INTO coles_catalogue(coles_id,name,size,price,was_price,updated_at) VALUES(?,?,?,2,3,datetime('now'))", (i, f'Retailer item {i:02d}', '1kg'))
+            item_name = ' exact reusable product ' if i == 6 else ('Conflicting household product' if i == 7 else f'Retailer item {i:02d}')
+            conn.execute("INSERT INTO coles_catalogue(coles_id,name,size,price,was_price,updated_at) VALUES(?,?,?,2,3,datetime('now'))", (i, item_name, '1kg'))
         today=date.today()
         conn.execute("INSERT INTO aldi_special_offers(offer_id,offer_date,category,item_id,name,price,source_url,fetched_at) VALUES(?,?,?,?,?,?,?,datetime('now'))",
             ('active:'+today.isoformat(),today.isoformat(),'Grocery Specials','aldi-sku-731','Upcoming food',1.5,'https://www.aldi.com.au/special-buys'))
@@ -157,11 +160,18 @@ async def run():
             ('expired:'+ (today-timedelta(days=1)).isoformat(),(today-timedelta(days=1)).isoformat(),'Grocery Specials','expired','Expired food',1.5,'https://www.aldi.com.au/special-buys'))
         unit=conn.execute("SELECT id FROM units WHERE name='piece' COLLATE NOCASE LIMIT 1").fetchone()[0]
         existing_product=conn.execute("INSERT INTO products(name,unit_id) VALUES('Existing generic oats',?)",(unit,)).lastrowid
+        exact_product=conn.execute("INSERT INTO products(name,unit_id) VALUES('Exact reusable product',?)",(unit,)).lastrowid
         conn.execute("INSERT INTO woolworths_catalogue(stockcode,name,size,price,was_price,updated_at) VALUES(88,'Retailer oats','1kg',4,5,datetime('now'))")
+        conn.execute("INSERT INTO woolworths_catalogue(stockcode,name,size,price,was_price,updated_at) VALUES(89,'Woolworths Special Sausages 505g','505g',5,7,datetime('now'))")
+        sausage_product=conn.execute("INSERT INTO products(name,unit_id) VALUES('sausages',?)",(unit,)).lastrowid
+        conflict_product=conn.execute("INSERT INTO products(name,unit_id) VALUES('Conflicting household product',?)",(unit,)).lastrowid
         conn.execute("INSERT INTO product_store_links(product_id,store,store_item_id,store_name,size) VALUES(?, 'woolworths','88','Retailer oats','1kg')",(existing_product,))
         conn.execute("INSERT INTO product_store_links(product_id,store,store_item_id,store_name,size) VALUES(?, 'aldi','aldi-sku-731','Farmdale oats','1kg')",(existing_product,))
+        conn.execute("INSERT INTO product_store_links(product_id,store,store_item_id,store_name,size) VALUES(?, 'coles','4','Retailer item 04','1kg')",(sausage_product,))
+        conflict_link=conn.execute("INSERT INTO product_store_links(product_id,store,store_item_id,store_name,size) VALUES(?, 'coles','5','Retailer item 05','1kg')",(conflict_product,)).lastrowid
         order_list=conn.execute("SELECT id FROM shopping_lists WHERE kind='order'").fetchone()[0]
         existing_order_item=conn.execute("INSERT INTO shopping_list(product_id,amount,list_id) VALUES(?,1,?)",(existing_product,order_list)).lastrowid
+        products_before_specials=conn.execute('SELECT count(*) FROM products').fetchone()[0]
         conn.commit(); conn.close()
         listing = await c.get('/api/specials')
         assert listing.status_code == 200, listing.text
@@ -174,7 +184,7 @@ async def run():
         assert (await c.get('/api/specials')).json()['sources']['iga']['location'] is None
         assert (await c.get('/api/specials?store=iga')).json()['sources']['iga']['location'] is None
         # A store request is bounded and searched in SQL; legacy listing stays usable.
-        paged = await c.get('/api/specials?store=coles&page=1&page_size=1&q=Retailer title')
+        paged = await c.get('/api/specials?store=coles&page=1&page_size=1&q=Sausages')
         assert paged.status_code == 200, paged.text
         page_data = paged.json()
         assert [x['offer_id'] for x in page_data['offers']] == ['1'], page_data
@@ -194,17 +204,46 @@ async def run():
         assert second.json()['pagination']['has_previous'] and not second.json()['pagination']['has_next']
         assert len(second.json()['offers']) == 7
         other_store = await c.get('/api/specials?store=woolworths&page_size=5')
-        assert [x['offer_id'] for x in other_store.json()['offers']] == ['88']
+        assert [x['offer_id'] for x in other_store.json()['offers']] == ['88','89']
         offer = next(x for x in listing.json()['offers'] if x['store']=='coles' and x['offer_id']=='1')
         oats = next(x for x in listing.json()['offers'] if x['store']=='woolworths')
+        sausage_offer = await c.get('/api/specials?store=woolworths&q=Sausages')
+        sausage_offer = sausage_offer.json()['offers'][0]
+        selected = await c.post('/api/specials/add', json={'store':'woolworths','offer_id':sausage_offer['offer_id']})
+        assert selected.status_code == 200 and selected.json()['product_id'] is None, selected.text
         assert oats['product_id'] == existing_product
         assert {x['offer_id'] for x in listing.json()['offers'] if x['store']=='coles'} == {'1'} | {str(i) for i in range(4,70)}
         assert any(x['offer_id']=='active:'+date.today().isoformat() for x in listing.json()['offers'])
         assert not any(x['name']=='Expired food' for x in listing.json()['offers'])
-        added = await c.post('/api/specials/add', json={'store':'coles','offer_id':offer['offer_id'],
-            'product_name':'Generic flour','create_product':True})
+        added = await c.post('/api/specials/add', json={'store':'coles','offer_id':offer['offer_id']})
         assert added.status_code == 200, added.text
         assert added.json()['outcome'] == 'added'
+        assert added.json()['product_id'] is None
+        exact_added = await c.post('/api/specials/add', json={'store':'coles','offer_id':'6'})
+        assert exact_added.status_code == 200 and exact_added.json()['product_id']==exact_product, exact_added.text
+        check_conn=db.connect()
+        exact_item=check_conn.execute('SELECT display_name FROM shopping_list WHERE product_id=?',(exact_product,)).fetchone()
+        assert exact_item and exact_item['display_name']=='exact reusable product 1kg'
+        checks_before=check_conn.execute('SELECT count(*) FROM store_price_checks WHERE link_id=?',(conflict_link,)).fetchone()[0]
+        check_conn.close()
+        conflicting_add = await c.post('/api/specials/add', json={'store':'coles','offer_id':'7'})
+        assert conflicting_add.status_code == 200 and conflicting_add.json()['outcome']=='added' and conflicting_add.json()['product_id'] is None, conflicting_add.text
+        check_conn=db.connect()
+        assert check_conn.execute('SELECT count(*) FROM store_price_checks WHERE link_id=?',(conflict_link,)).fetchone()[0] == checks_before
+        assert check_conn.execute('SELECT count(*) FROM shopping_list').fetchone()[0] == 5
+        fallback = check_conn.execute("SELECT id,name,store_snapshot FROM shopping_list WHERE product_id IS NULL AND name='Conflicting household product'").fetchone()
+        assert fallback and '\"store_item_id\": \"7\"' in fallback['store_snapshot']
+        fallback_id = fallback['id']
+        check_conn.execute("UPDATE coles_catalogue SET price=2.25 WHERE coles_id=7")
+        check_conn.commit()
+        check_conn.close()
+        fallback_repeat = await c.post('/api/specials/add', json={'store':'coles','offer_id':'7'})
+        assert fallback_repeat.status_code == 200 and fallback_repeat.json()['outcome'] == 'already_on_order'
+        check_conn=db.connect()
+        assert check_conn.execute('SELECT count(*) FROM shopping_list').fetchone()[0] == 5
+        assert check_conn.execute("SELECT count(*) FROM shopping_sources WHERE item_id=? AND kind='special' AND source_ref='7'",(fallback_id,)).fetchone()[0] == 1
+        assert '"price": 2.25' in check_conn.execute('SELECT store_snapshot FROM shopping_list WHERE id=?',(fallback_id,)).fetchone()[0]
+        check_conn.close()
         reused=await c.post('/api/specials/add',json={'store':'woolworths','offer_id':'88'})
         assert reused.status_code==200 and reused.json()['product_id']==existing_product
         conn = db.connect()
@@ -212,20 +251,29 @@ async def run():
         assert existing['store_snapshot'] and '"store": "woolworths"' in existing['store_snapshot'] and '"price": 4.0' in existing['store_snapshot']
         source = conn.execute('SELECT kind,source_ref,label,amount FROM shopping_sources WHERE item_id=?',(existing_order_item,)).fetchone()
         assert tuple(source) == ('special','88','woolworths',1)
+        woolworths_link_id = conn.execute("SELECT id FROM product_store_links WHERE product_id=? AND store='woolworths'",(existing_product,)).fetchone()[0]
+        assert conn.execute('SELECT count(*) FROM store_price_checks WHERE link_id=?',(woolworths_link_id,)).fetchone()[0] == 1
+        reused_repeat=await c.post('/api/specials/add',json={'store':'woolworths','offer_id':'88'})
+        assert reused_repeat.status_code==200 and reused_repeat.json()['outcome']=='already_on_order'
+        assert conn.execute('SELECT count(*) FROM store_price_checks WHERE link_id=?',(woolworths_link_id,)).fetchone()[0] == 1
         aldi_added = await c.post('/api/specials/add', json={'store':'aldi','offer_id':'active:'+date.today().isoformat()})
         assert aldi_added.status_code == 200 and aldi_added.json()['product_id'] == existing_product
         assert tuple(conn.execute("SELECT store_item_id FROM product_store_links WHERE product_id=? AND store='aldi'",(existing_product,)).fetchone()) == ('aldi-sku-731',)
         assert conn.execute('SELECT count(*) FROM shopping_list WHERE product_id=?',(existing_product,)).fetchone()[0] == 1
-        p = conn.execute('SELECT name FROM products WHERE id=?',(added.json()['product_id'],)).fetchone()
-        item = conn.execute('SELECT product_id,list_id,display_name FROM shopping_list WHERE product_id=?',(added.json()['product_id'],)).fetchone()
-        link = conn.execute('SELECT store,store_item_id FROM product_store_links WHERE product_id=?',(added.json()['product_id'],)).fetchone()
+        added_item_id = conn.execute("SELECT item_id FROM shopping_sources WHERE kind='special' AND source_ref=? AND label='coles'",(offer['offer_id'],)).fetchone()[0]
+        item = conn.execute('SELECT product_id,name,list_id,display_name,store_snapshot FROM shopping_list WHERE id=?',(added_item_id,)).fetchone()
         count = conn.execute('SELECT count(*) FROM shopping_list').fetchone()[0]
-        assert p['name']=='Generic flour' and item['product_id']==added.json()['product_id'] and item['display_name'] is None
-        assert link['store']=='coles' and link['store_item_id']=='1' and count==2
-        repeated = await c.post('/api/specials/add', json={'store':'coles','offer_id':offer['offer_id'],
-            'product_id':added.json()['product_id']})
+        assert item['product_id'] is None and item['name']=='Woolworths 6 Pack Beef Sausages 505g'
+        assert item['display_name']=='Woolworths 6 Pack Beef Sausages 505g'
+        assert '"name": "Woolworths 6 Pack Beef Sausages 505g"' in item['store_snapshot'] and '"size": "505g"' in item['store_snapshot'] and '"price": 2.0' in item['store_snapshot']
+        assert conn.execute("SELECT 1 FROM product_store_links WHERE store='coles' AND store_item_id='1'").fetchone() is None
+        assert conn.execute('SELECT count(*) FROM products').fetchone()[0] == products_before_specials
+        assert count==5
+        repeated = await c.post('/api/specials/add', json={'store':'coles','offer_id':offer['offer_id']})
         assert repeated.status_code==200 and repeated.json()['outcome']=='already_on_order'
-        assert conn.execute('SELECT count(*) FROM shopping_list').fetchone()[0]==2
+        assert conn.execute('SELECT count(*) FROM shopping_list').fetchone()[0]==5
+        assert conn.execute("SELECT count(*) FROM shopping_sources WHERE kind='special' AND source_ref=? AND label='coles'",(offer['offer_id'],)).fetchone()[0]==1
+        assert conn.execute('SELECT count(*) FROM products').fetchone()[0]==products_before_specials
         from scripts.aldi_specials import refresh
         class BrokenSession:
             def get(self, *args, **kwargs): raise RuntimeError('offline')
