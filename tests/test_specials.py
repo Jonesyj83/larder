@@ -120,7 +120,7 @@ asyncio.run(run())
         self.assertNotIn('productQuery', template)
         self.assertNotIn('/products\'', template)
         self.assertIn("@click=\"startAdd(offer)\"", template)
-        self.assertIn(":disabled=\"adding[offer.store+':'+offer.offer_id]\"", template)
+        self.assertNotIn(":disabled=\"adding[offer.store+':'+offer.offer_id]\"", template)
         self.assertIn("'/api/specials/add'", template)
         self.assertIn('SPECIAL_ADD_TIMEOUT_MS=15000', template)
         self.assertIn('Request timed out. Check Order before retrying.', template)
@@ -136,10 +136,16 @@ global.toast=()=>{};
 const page=specialsPage(), offer={store:'coles',offer_id:'42'};
 global.api=async()=>{throw new Error('Server unavailable')};
 await page.startAdd(offer);
-if(page.adding['coles:42']!==false || page.addError!=='Server unavailable') throw new Error('API failure did not restore button and error');
+if(page.addError!=='Server unavailable') throw new Error('API failure did not show an error');
 global.api=()=>new Promise(()=>{});
 await page.startAdd(offer);
-if(page.adding['coles:42']!==false || page.addError!=='Request timed out. Check Order before retrying.') throw new Error('timeout did not restore button and explain retry');
+if(page.addError!=='Request timed out. Check Order before retrying.') throw new Error('timeout did not explain how to retry');
+let calls=0, pending=[];
+global.api=()=>{calls++;return new Promise(resolve=>pending.push(resolve));};
+const first=page.startAdd(offer), second=page.startAdd(offer);
+if(calls!==2) throw new Error('A click was blocked while another add was pending');
+pending.forEach(resolve=>resolve({outcome:'added'}));
+await Promise.all([first,second]);
 '''
         result = subprocess.run(['node', '--input-type=module', '-e', harness], cwd=ROOT,
                                 text=True, capture_output=True, timeout=5)
@@ -295,6 +301,18 @@ async def run():
         assert conn.execute('SELECT count(*) FROM shopping_list').fetchone()[0]==5
         assert conn.execute("SELECT count(*) FROM shopping_sources WHERE kind='special' AND source_ref=? AND label='coles'",(offer['offer_id'],)).fetchone()[0]==1
         assert conn.execute('SELECT count(*) FROM products').fetchone()[0]==products_before_specials
+        conn.close()
+        async def duplicate_retry():
+            async with AsyncClient(transport=ASGITransport(app=app), base_url='http://test',
+                                   headers={'X-Requested-With':'fetch'}, cookies=c.cookies) as retry_client:
+                return await retry_client.post('/api/specials/add', json={'store':'coles','offer_id':'8'})
+        parallel = await asyncio.wait_for(asyncio.gather(
+            c.post('/api/specials/add', json={'store':'coles','offer_id':'8'}), duplicate_retry()), timeout=15)
+        assert all(r.status_code == 200 for r in parallel), [r.text for r in parallel]
+        assert sorted(r.json()['outcome'] for r in parallel) == ['added','already_on_order'], [r.json() for r in parallel]
+        conn = db.connect()
+        assert conn.execute('SELECT count(*) FROM shopping_list').fetchone()[0] == 6
+        assert conn.execute("SELECT count(*) FROM shopping_sources WHERE kind='special' AND source_ref='8' AND label='coles'").fetchone()[0] == 1
         from scripts.aldi_specials import refresh
         class BrokenSession:
             def get(self, *args, **kwargs): raise RuntimeError('offline')
