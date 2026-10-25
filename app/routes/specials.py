@@ -66,9 +66,88 @@ def specials(db, today=None):
     return {'offers': out, 'sources': status, 'aldi_caveat': 'Prices may vary between stores and stock is limited.'}
 
 
+def specials_page(db, store, page=1, page_size=50, q='', today=None):
+    """Return one bounded store page, with filtering and paging performed by SQLite."""
+    if store not in STORES:
+        raise HTTPException(404, 'Unknown store')
+    page = max(1, page)
+    page_size = min(60, max(1, page_size))
+    today = today or datetime.now(ZoneInfo('Australia/Perth')).date()
+    status = _freshness(db, store)
+    age = None
+    if status and status['at']:
+        try:
+            age = (datetime.fromisoformat(status['at']).date() - today).days * -1
+        except ValueError:
+            pass
+    source = {'available': age is not None and -1 <= age <= 10,
+              'refreshed_at': status['at'] if status else None, 'age_days': age}
+    table, id_col, _ = STORES[store]
+    search = f" AND (name LIKE ? ESCAPE '\\' OR brand LIKE ? ESCAPE '\\')" if q.strip() else ''
+    params = []
+    if store == 'aldi':
+        where = 'offer_date>=? AND offer_date<=?'
+        params.extend((today.isoformat(), (today + timedelta(days=14)).isoformat()))
+        if not source['available']:
+            where += ' AND 0'
+        order = 'offer_date,name COLLATE NOCASE'
+    else:
+        where = "price IS NOT NULL AND was_price IS NOT NULL AND was_price>price AND updated_at>=datetime('now','-10 days')"
+        if not source['available']:
+            where += ' AND 0'
+        order = 'name COLLATE NOCASE'
+    if search:
+        pattern = '%' + q.strip().replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_') + '%'
+        params.extend((pattern, pattern))
+    total = row(db.execute(f'SELECT COUNT(*) AS n FROM {table} WHERE {where}{search}', params))['n']
+    offset = (page - 1) * page_size
+    date_fields = 'c.offer_date,c.category,c.fetched_at AS updated_at' if store == 'aldi' else 'NULL AS offer_date,c.category,c.updated_at'
+    select = f"""SELECT CAST(c.{id_col} AS TEXT) AS offer_id,c.{id_col} AS item_id,c.brand,c.name,c.size,c.price,
+        {'NULL' if store == 'aldi' else 'c.was_price'} AS was_price,c.unit_price,c.unit_measure,{date_fields},
+        l.product_id
+        FROM {table} c LEFT JOIN product_store_links l ON l.store=? AND l.store_item_id=CAST(c.{id_col} AS TEXT)
+        WHERE {where}{search} ORDER BY {order} LIMIT ? OFFSET ?"""
+    records = rows(db.execute(select, [store, *params, page_size, offset]))
+    for rec in records:
+        rec.update(store=store, saving=round(rec['was_price'] - rec['price'], 2) if rec['was_price'] else None,
+                   offer_state=('active' if rec.get('offer_date') == today.isoformat() else 'upcoming') if rec.get('offer_date') else None)
+    pages = (total + page_size - 1) // page_size
+    return {'offers': records, 'sources': {store: source}, 'aldi_caveat': 'Prices may vary between stores and stock is limited.',
+            'pagination': {'page': page, 'page_size': page_size, 'total': total, 'pages': pages,
+                           'has_previous': page > 1, 'has_next': offset + len(records) < total}}
+
+
+def _special_offer(db, store, offer_id, today=None):
+    """Look up one selected offer directly so add confirmation is independent of paging."""
+    today = today or datetime.now(ZoneInfo('Australia/Perth')).date()
+    table, id_col, _ = STORES[store]
+    stamp = _freshness(db, store)
+    try:
+        age = (datetime.fromisoformat(stamp['at']).date() - today).days * -1 if stamp and stamp['at'] else None
+    except ValueError:
+        age = None
+    if age is None or not -1 <= age <= 10:
+        return None
+    date_filter = ' AND offer_date>=? AND offer_date<=?' if store == 'aldi' else " AND price IS NOT NULL AND was_price IS NOT NULL AND was_price>price AND updated_at>=datetime('now','-10 days')"
+    params = [offer_id]
+    if store == 'aldi':
+        params.extend((today.isoformat(), (today + timedelta(days=14)).isoformat()))
+    rec = row(db.execute(f"""SELECT CAST(c.{id_col} AS TEXT) AS offer_id,c.{id_col} AS item_id,c.brand,c.name,c.size,c.price,
+        {'NULL' if store == 'aldi' else 'c.was_price'} AS was_price,c.unit_price,c.unit_measure,
+        {'c.offer_date,c.category,c.fetched_at AS updated_at' if store == 'aldi' else 'NULL AS offer_date,c.category,c.updated_at'},
+        l.product_id FROM {table} c LEFT JOIN product_store_links l ON l.store=? AND l.store_item_id=CAST(c.{id_col} AS TEXT)
+        WHERE CAST(c.{id_col} AS TEXT)=?{date_filter} LIMIT 1""", [store, *params]))
+    if rec:
+        rec.update(store=store, saving=round(rec['was_price'] - rec['price'], 2) if rec['was_price'] else None,
+                   offer_state=('active' if rec.get('offer_date') == today.isoformat() else 'upcoming') if rec.get('offer_date') else None)
+    return rec
+
+
 @router.get('')
-def list_specials(db=Depends(get_db)):
-    return specials(db)
+def list_specials(store: str | None = None, page: int = 1, page_size: int = 50, q: str = '', db=Depends(get_db)):
+    if store is None:
+        return specials(db)
+    return specials_page(db, store, page, page_size, q)
 
 
 class AddSpecial(BaseModel):
@@ -83,9 +162,7 @@ class AddSpecial(BaseModel):
 def add_special(data: AddSpecial, db=Depends(get_db), user=Depends(current_user)):
     if data.store not in STORES:
         raise HTTPException(404, 'Unknown store')
-    snapshot = specials(db)
-    offer = next((x for x in snapshot['offers'] if x['store'] == data.store and
-                  str(x['offer_id']) == data.offer_id), None)
+    offer = _special_offer(db, data.store, data.offer_id)
     if not offer:
         raise HTTPException(409, 'That offer is no longer available. Refresh Specials and review it again.')
     id_col = STORES[data.store][1]

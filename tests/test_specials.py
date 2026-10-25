@@ -28,6 +28,8 @@ async def run():
         conn.execute("INSERT INTO coles_catalogue(coles_id,name,size,price,was_price,updated_at) VALUES(1,'Retailer title','1kg',2,3,datetime('now'))")
         conn.execute("INSERT INTO coles_catalogue(coles_id,name,size,price,was_price,updated_at) VALUES(2,'No reduction','1kg',3,3,datetime('now'))")
         conn.execute("INSERT INTO coles_catalogue(coles_id,name,size,price,was_price,updated_at) VALUES(3,'Old reduction','1kg',2,3,'2020-01-01 00:00:00')")
+        for i in range(4, 70):
+            conn.execute("INSERT INTO coles_catalogue(coles_id,name,size,price,was_price,updated_at) VALUES(?,?,?,2,3,datetime('now'))", (i, f'Retailer item {i:02d}', '1kg'))
         today=date.today()
         conn.execute("INSERT INTO aldi_special_offers(offer_id,offer_date,category,item_id,name,price,source_url,fetched_at) VALUES(?,?,?,?,?,?,?,datetime('now'))",
             ('active:'+today.isoformat(),today.isoformat(),'Grocery Specials','active','Upcoming food',1.5,'https://www.aldi.com.au/special-buys'))
@@ -42,10 +44,25 @@ async def run():
         conn.commit(); conn.close()
         listing = await c.get('/api/specials')
         assert listing.status_code == 200, listing.text
-        offer = next(x for x in listing.json()['offers'] if x['store']=='coles')
+        # A store request is bounded and searched in SQL; legacy listing stays usable.
+        paged = await c.get('/api/specials?store=coles&page=1&page_size=1&q=Retailer title')
+        assert paged.status_code == 200, paged.text
+        page_data = paged.json()
+        assert [x['offer_id'] for x in page_data['offers']] == ['1']
+        assert page_data['pagination'] == {'page':1,'page_size':1,'total':1,'pages':1,'has_previous':False,'has_next':False}
+        assert page_data['sources']['coles']['refreshed_at']
+        bounded = await c.get('/api/specials?store=coles&page=1&page_size=1000')
+        assert len(bounded.json()['offers']) == 60
+        assert bounded.json()['pagination']['page_size'] == 60
+        second = await c.get('/api/specials?store=coles&page=2&page_size=60')
+        assert second.json()['pagination']['has_previous'] and not second.json()['pagination']['has_next']
+        assert len(second.json()['offers']) == 7
+        other_store = await c.get('/api/specials?store=woolworths&page_size=5')
+        assert [x['offer_id'] for x in other_store.json()['offers']] == ['88']
+        offer = next(x for x in listing.json()['offers'] if x['store']=='coles' and x['offer_id']=='1')
         oats = next(x for x in listing.json()['offers'] if x['store']=='woolworths')
         assert oats['product_id'] == existing_product
-        assert [x['offer_id'] for x in listing.json()['offers'] if x['store']=='coles'] == ['1']
+        assert {x['offer_id'] for x in listing.json()['offers'] if x['store']=='coles'} == {'1'} | {str(i) for i in range(4,70)}
         assert any(x['offer_id']=='active:'+date.today().isoformat() for x in listing.json()['offers'])
         assert not any(x['name']=='Expired food' for x in listing.json()['offers'])
         added = await c.post('/api/specials/add', json={'store':'coles','offer_id':offer['offer_id'],
