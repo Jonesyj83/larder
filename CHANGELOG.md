@@ -10,6 +10,8 @@ What's changed, newest first. Not bothering with version numbers yet, just dates
   purchase and keeps the selected store title and pack size on the stock entry.
 - Recipes can show nutrition per serving and batch totals. Values stay optional, with
   a note for estimates.
+- The stylesheet version was bumped so new list and nutrition styles load without
+  stale browser caching.
 
 ## 2026-10-24
 
