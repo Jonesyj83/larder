@@ -49,13 +49,14 @@ async def run():
             conn.execute("INSERT INTO coles_catalogue(coles_id,name,size,price,was_price,updated_at) VALUES(?,?,?,2,3,datetime('now'))", (i, f'Retailer item {i:02d}', '1kg'))
         today=date.today()
         conn.execute("INSERT INTO aldi_special_offers(offer_id,offer_date,category,item_id,name,price,source_url,fetched_at) VALUES(?,?,?,?,?,?,?,datetime('now'))",
-            ('active:'+today.isoformat(),today.isoformat(),'Grocery Specials','active','Upcoming food',1.5,'https://www.aldi.com.au/special-buys'))
+            ('active:'+today.isoformat(),today.isoformat(),'Grocery Specials','aldi-sku-731','Upcoming food',1.5,'https://www.aldi.com.au/special-buys'))
         conn.execute("INSERT INTO aldi_special_offers(offer_id,offer_date,category,item_id,name,price,source_url,fetched_at) VALUES(?,?,?,?,?,?,?,datetime('now'))",
             ('expired:'+ (today-timedelta(days=1)).isoformat(),(today-timedelta(days=1)).isoformat(),'Grocery Specials','expired','Expired food',1.5,'https://www.aldi.com.au/special-buys'))
         unit=conn.execute("SELECT id FROM units WHERE name='piece' COLLATE NOCASE LIMIT 1").fetchone()[0]
         existing_product=conn.execute("INSERT INTO products(name,unit_id) VALUES('Existing generic oats',?)",(unit,)).lastrowid
         conn.execute("INSERT INTO woolworths_catalogue(stockcode,name,size,price,was_price,updated_at) VALUES(88,'Retailer oats','1kg',4,5,datetime('now'))")
         conn.execute("INSERT INTO product_store_links(product_id,store,store_item_id,store_name,size) VALUES(?, 'woolworths','88','Retailer oats','1kg')",(existing_product,))
+        conn.execute("INSERT INTO product_store_links(product_id,store,store_item_id,store_name,size) VALUES(?, 'aldi','aldi-sku-731','Farmdale oats','1kg')",(existing_product,))
         order_list=conn.execute("SELECT id FROM shopping_lists WHERE kind='order'").fetchone()[0]
         existing_order_item=conn.execute("INSERT INTO shopping_list(product_id,amount,list_id) VALUES(?,1,?)",(existing_product,order_list)).lastrowid
         conn.commit(); conn.close()
@@ -76,6 +77,10 @@ async def run():
         assert [x['offer_id'] for x in page_data['offers']] == ['1']
         assert page_data['pagination'] == {'page':1,'page_size':1,'total':1,'pages':1,'has_previous':False,'has_next':False}
         assert page_data['sources']['coles']['refreshed_at']
+        aldi_page = await c.get('/api/specials?store=aldi')
+        aldi_offer = next(x for x in aldi_page.json()['offers'] if x['item_id']=='aldi-sku-731')
+        assert aldi_offer['offer_id']=='active:'+date.today().isoformat()
+        assert aldi_offer['product_id'] == existing_product
         bounded = await c.get('/api/specials?store=coles&page=1&page_size=1000')
         assert len(bounded.json()['offers']) == 60
         assert bounded.json()['pagination']['page_size'] == 60
@@ -101,6 +106,10 @@ async def run():
         assert existing['store_snapshot'] and '"store": "woolworths"' in existing['store_snapshot'] and '"price": 4.0' in existing['store_snapshot']
         source = conn.execute('SELECT kind,source_ref,label,amount FROM shopping_sources WHERE item_id=?',(existing_order_item,)).fetchone()
         assert tuple(source) == ('special','88','woolworths',1)
+        aldi_added = await c.post('/api/specials/add', json={'store':'aldi','offer_id':'active:'+date.today().isoformat()})
+        assert aldi_added.status_code == 200 and aldi_added.json()['product_id'] == existing_product
+        assert tuple(conn.execute("SELECT store_item_id FROM product_store_links WHERE product_id=? AND store='aldi'",(existing_product,)).fetchone()) == ('aldi-sku-731',)
+        assert conn.execute('SELECT count(*) FROM shopping_list WHERE product_id=?',(existing_product,)).fetchone()[0] == 1
         p = conn.execute('SELECT name FROM products WHERE id=?',(added.json()['product_id'],)).fetchone()
         item = conn.execute('SELECT product_id,list_id,display_name FROM shopping_list WHERE product_id=?',(added.json()['product_id'],)).fetchone()
         link = conn.execute('SELECT store,store_item_id FROM product_store_links WHERE product_id=?',(added.json()['product_id'],)).fetchone()

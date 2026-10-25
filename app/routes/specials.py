@@ -92,6 +92,7 @@ def specials_page(db, store, page=1, page_size=50, q='', today=None):
     if store == 'iga':
         source['location'] = _iga_location(db)
     table, id_col, _ = STORES[store]
+    item_col = 'item_id' if store == 'aldi' else id_col
     search = f" AND (name LIKE ? ESCAPE '\\' OR brand LIKE ? ESCAPE '\\')" if q.strip() else ''
     params = []
     if store == 'aldi':
@@ -111,10 +112,10 @@ def specials_page(db, store, page=1, page_size=50, q='', today=None):
     total = row(db.execute(f'SELECT COUNT(*) AS n FROM {table} WHERE {where}{search}', params))['n']
     offset = (page - 1) * page_size
     date_fields = 'c.offer_date,c.category,c.fetched_at AS updated_at' if store == 'aldi' else 'NULL AS offer_date,c.category,c.updated_at'
-    select = f"""SELECT CAST(c.{id_col} AS TEXT) AS offer_id,c.{id_col} AS item_id,c.brand,c.name,c.size,c.price,
+    select = f"""SELECT CAST(c.{id_col} AS TEXT) AS offer_id,c.{item_col} AS item_id,c.brand,c.name,c.size,c.price,
         {'NULL' if store == 'aldi' else 'c.was_price'} AS was_price,c.unit_price,c.unit_measure,{date_fields},
         l.product_id
-        FROM {table} c LEFT JOIN product_store_links l ON l.store=? AND l.store_item_id=CAST(c.{id_col} AS TEXT)
+        FROM {table} c LEFT JOIN product_store_links l ON l.store=? AND l.store_item_id=CAST(c.{item_col} AS TEXT)
         WHERE {where}{search} ORDER BY {order} LIMIT ? OFFSET ?"""
     records = rows(db.execute(select, [store, *params, page_size, offset]))
     for rec in records:
@@ -130,6 +131,7 @@ def _special_offer(db, store, offer_id, today=None):
     """Look up one selected offer directly so add confirmation is independent of paging."""
     today = today or datetime.now(ZoneInfo('Australia/Perth')).date()
     table, id_col, _ = STORES[store]
+    item_col = 'item_id' if store == 'aldi' else id_col
     stamp = _freshness(db, store)
     try:
         age = (datetime.fromisoformat(stamp['at']).date() - today).days * -1 if stamp and stamp['at'] else None
@@ -141,10 +143,10 @@ def _special_offer(db, store, offer_id, today=None):
     params = [offer_id]
     if store == 'aldi':
         params.extend((today.isoformat(), (today + timedelta(days=14)).isoformat()))
-    rec = row(db.execute(f"""SELECT CAST(c.{id_col} AS TEXT) AS offer_id,c.{id_col} AS item_id,c.brand,c.name,c.size,c.price,
+    rec = row(db.execute(f"""SELECT CAST(c.{id_col} AS TEXT) AS offer_id,c.{item_col} AS item_id,c.brand,c.name,c.size,c.price,
         {'NULL' if store == 'aldi' else 'c.was_price'} AS was_price,c.unit_price,c.unit_measure,
         {'c.offer_date,c.category,c.fetched_at AS updated_at' if store == 'aldi' else 'NULL AS offer_date,c.category,c.updated_at'},
-        l.product_id FROM {table} c LEFT JOIN product_store_links l ON l.store=? AND l.store_item_id=CAST(c.{id_col} AS TEXT)
+        l.product_id FROM {table} c LEFT JOIN product_store_links l ON l.store=? AND l.store_item_id=CAST(c.{item_col} AS TEXT)
         WHERE CAST(c.{id_col} AS TEXT)=?{date_filter} LIMIT 1""", [store, *params]))
     if rec:
         rec.update(store=store, saving=round(rec['was_price'] - rec['price'], 2) if rec['was_price'] else None,
