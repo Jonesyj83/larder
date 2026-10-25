@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% block content %}
+<section class="page-head"><div><p class="eyebrow">Shop offers</p><h1>Specials</h1><p>Reduced prices from each store, plus Aldi’s dated grocery offers.</p></div></section>
+<section class="specials-page" x-data="specialsPage()" x-init="load()">
+  <div class="special-tabs" role="tablist" aria-label="Stores">
+    <template x-for="store in stores" :key="store.id"><button type="button" role="tab" :aria-selected="active===store.id" :class="{on:active===store.id}" @click="active=store.id" x-text="store.name"></button></template>
+  </div>
+  <p class="muted" x-show="loading">Loading offers…</p><p class="notice" x-show="error" x-text="error"></p>
+  <p class="notice" x-show="active==='aldi'">Prices may vary between stores and stock is limited.</p>
+  <p class="muted" x-show="!sourceAvailable() && !loading">No current cached offer data. The store catalogue may be unavailable or stale.</p>
+  <p class="muted" x-show="sourceAvailable() && visibleOffers().length===0 && !loading">No reduced offers in the current catalogue.</p>
+  <div class="special-offers" x-show="sourceAvailable()">
+    <template x-for="offer in visibleOffers()" :key="offer.store+':'+offer.offer_id">
+      <article class="special-offer">
+        <div class="special-offer-main"><p class="eyebrow" x-text="offer.brand || storeName(offer.store)"></p><h2 x-text="offer.name"></h2>
+          <p class="muted" x-show="offer.size" x-text="offer.size"></p>
+          <p class="special-prices"><strong x-text="money(offer.price)"></strong><del x-show="offer.was_price" x-text="money(offer.was_price)"></del><span class="saving" x-show="offer.saving" x-text="'Save '+money(offer.saving)"></span></p>
+          <p class="muted" x-show="offer.offer_date" x-text="offerStatus(offer)"></p>
+          <p class="muted">Catalogue refreshed <span x-text="dateText(offer.updated_at)"></span></p>
+        </div><button class="button" type="button" @click="startAdd(offer)">Add to Order</button>
+      </article>
+    </template>
+  </div>
+  <div class="modal-bg" x-show="selected" x-cloak @click.self="selected=null" @keydown.escape.window="selected=null">
+    <section class="modal specials-review" role="dialog" aria-modal="true" aria-labelledby="special-review-title">
+      <button class="modal-close" type="button" aria-label="Close" @click="selected=null">×</button>
+      <h2 id="special-review-title">Add to Order</h2><p x-text="selected?.name"></p>
+      <p class="muted">Choose the household product this store offer belongs to. The store match and price will be saved with your choice.</p>
+      <label>Find an existing product<input type="search" x-model="query" @input.debounce.200ms="searchProducts()" placeholder="Search household products"></label>
+      <div class="special-product-results"><template x-for="product in products" :key="product.id"><button type="button" @click="chooseProduct(product)" x-text="product.name"></button></template></div>
+      <p class="muted" x-show="!products.length">No products found. You can create one below with a generic name.</p>
+      <label>Create a household product<input type="text" x-model="newName" maxlength="200" placeholder="For example, flour"></label>
+      <button class="button" type="button" :disabled="!newName.trim() || saving" @click="createProduct()">Create product and add</button>
+      <p class="notice" x-show="reviewError" x-text="reviewError"></p>
+    </section>
+  </div>
+</section>
+<script>
+function specialsPage(){return {stores:[{id:'aldi',name:'Aldi'},{id:'coles',name:'Coles'},{id:'iga',name:'IGA'},{id:'woolworths',name:'Woolworths'}],active:'aldi',offers:[],sources:{},loading:false,error:'',selected:null,products:[],query:'',newName:'',saving:false,reviewError:'',
+async load(){this.loading=true;try{let d=await api('/api/specials');this.offers=d.offers||[];this.sources=d.sources||{};}catch(e){this.error=e.message;}finally{this.loading=false;}},visibleOffers(){return this.offers.filter(o=>o.store===this.active);},sourceAvailable(){return !!this.sources[this.active]?.available;},storeName(s){return this.stores.find(x=>x.id===s)?.name||s;},money(n){return n==null?'—':'$'+Number(n).toFixed(2);},dateText(v){return v?new Date(v.replace(' ','T')+'Z').toLocaleDateString():'unknown';},offerStatus(o){return o.offer_state==='active'?'Available today · '+o.offer_date:'Upcoming · available from '+o.offer_date;},async startAdd(o){if(o.product_id){this.selected=o;await this.add({product_id:o.product_id});return;}this.selected=o;this.query='';this.newName='';this.reviewError='';this.products=await api('/api/products?q=');},async searchProducts(){try{this.products=await api('/api/products?q='+encodeURIComponent(this.query));}catch(e){this.reviewError=e.message;}},async add(body){this.saving=true;this.reviewError='';try{let out=await api('/api/specials/add',{method:'POST',body:{store:this.selected.store,offer_id:String(this.selected.offer_id),...body}});this.selected=null;toast(out.outcome==='added'?'Added to Order':'Already on Order');}catch(e){this.reviewError=e.message;}finally{this.saving=false;}},chooseProduct(p){this.add({product_id:p.id});},createProduct(){this.add({create_product:true,product_name:this.newName.trim()});}}}
+</script>
+{% endblock %}

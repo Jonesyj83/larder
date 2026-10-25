@@ -112,6 +112,13 @@ def main():
         # is just a local lookup against the crawled catalogue now (see
         # scripts/coles_catalogue_crawl.py), same cost as any other store.
         refresh_prices(db, match_limit=100)
+        # Aldi dated Special Buys are independent of normal catalogue refresh.
+        # A blocked or changed Aldi page must not interrupt other store prices.
+        try:
+            from scripts.aldi_specials import refresh as refresh_aldi_specials
+            log.info("Aldi dated offers refreshed: %s", refresh_aldi_specials(db))
+        except Exception:
+            log.warning("Aldi dated offer refresh failed; normal price refresh has completed", exc_info=True)
     finally:
         db.close()
 

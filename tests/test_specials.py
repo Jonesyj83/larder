@@ -1,0 +1,97 @@
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class SpecialsFlow(unittest.TestCase):
+    def test_specials_list_and_confirmed_add_preserve_generic_identity(self):
+        with tempfile.TemporaryDirectory(prefix='larder-specials-') as data:
+            env = dict(os.environ, LARDER_DATA=data, PYTHONPATH=str(ROOT), PYTHONDONTWRITEBYTECODE='1')
+            result = subprocess.run([sys.executable, '-c', r'''
+import asyncio
+from datetime import date, timedelta
+from httpx import AsyncClient, ASGITransport
+from app.main import app
+from app import db
+
+async def run():
+    async with AsyncClient(transport=ASGITransport(app=app), base_url='http://test',
+                           headers={'X-Requested-With':'fetch'}) as c:
+        assert (await c.get('/api/specials')).status_code == 401
+        await c.post('/api/auth/setup', json={'username':'home','password':'temporary-test-password'})
+        conn = db.connect()
+        conn.execute("INSERT INTO coles_catalogue(coles_id,name,size,price,was_price,updated_at) VALUES(1,'Retailer title','1kg',2,3,datetime('now'))")
+        conn.execute("INSERT INTO coles_catalogue(coles_id,name,size,price,was_price,updated_at) VALUES(2,'No reduction','1kg',3,3,datetime('now'))")
+        conn.execute("INSERT INTO coles_catalogue(coles_id,name,size,price,was_price,updated_at) VALUES(3,'Old reduction','1kg',2,3,'2020-01-01 00:00:00')")
+        today=date.today()
+        conn.execute("INSERT INTO aldi_special_offers(offer_id,offer_date,category,item_id,name,price,source_url,fetched_at) VALUES(?,?,?,?,?,?,?,datetime('now'))",
+            ('active:'+today.isoformat(),today.isoformat(),'Grocery Specials','active','Upcoming food',1.5,'https://www.aldi.com.au/special-buys'))
+        conn.execute("INSERT INTO aldi_special_offers(offer_id,offer_date,category,item_id,name,price,source_url,fetched_at) VALUES(?,?,?,?,?,?,?,datetime('now'))",
+            ('expired:'+ (today-timedelta(days=1)).isoformat(),(today-timedelta(days=1)).isoformat(),'Grocery Specials','expired','Expired food',1.5,'https://www.aldi.com.au/special-buys'))
+        unit=conn.execute("SELECT id FROM units WHERE name='piece' COLLATE NOCASE LIMIT 1").fetchone()[0]
+        existing_product=conn.execute("INSERT INTO products(name,unit_id) VALUES('Existing generic oats',?)",(unit,)).lastrowid
+        conn.execute("INSERT INTO woolworths_catalogue(stockcode,name,size,price,was_price,updated_at) VALUES(88,'Retailer oats','1kg',4,5,datetime('now'))")
+        conn.execute("INSERT INTO product_store_links(product_id,store,store_item_id,store_name,size) VALUES(?, 'woolworths','88','Retailer oats','1kg')",(existing_product,))
+        conn.commit(); conn.close()
+        listing = await c.get('/api/specials')
+        assert listing.status_code == 200, listing.text
+        offer = next(x for x in listing.json()['offers'] if x['store']=='coles')
+        oats = next(x for x in listing.json()['offers'] if x['store']=='woolworths')
+        assert oats['product_id'] == existing_product
+        assert [x['offer_id'] for x in listing.json()['offers'] if x['store']=='coles'] == ['1']
+        assert any(x['offer_id']=='active:'+date.today().isoformat() for x in listing.json()['offers'])
+        assert not any(x['name']=='Expired food' for x in listing.json()['offers'])
+        added = await c.post('/api/specials/add', json={'store':'coles','offer_id':offer['offer_id'],
+            'product_name':'Generic flour','create_product':True})
+        assert added.status_code == 200, added.text
+        assert added.json()['outcome'] == 'added'
+        reused=await c.post('/api/specials/add',json={'store':'woolworths','offer_id':'88'})
+        assert reused.status_code==200 and reused.json()['product_id']==existing_product
+        conn = db.connect()
+        p = conn.execute('SELECT name FROM products WHERE id=?',(added.json()['product_id'],)).fetchone()
+        item = conn.execute('SELECT product_id,list_id,display_name FROM shopping_list WHERE product_id=?',(added.json()['product_id'],)).fetchone()
+        link = conn.execute('SELECT store,store_item_id FROM product_store_links WHERE product_id=?',(added.json()['product_id'],)).fetchone()
+        count = conn.execute('SELECT count(*) FROM shopping_list').fetchone()[0]
+        assert p['name']=='Generic flour' and item['product_id']==added.json()['product_id'] and item['display_name'] is None
+        assert link['store']=='coles' and link['store_item_id']=='1' and count==2
+        repeated = await c.post('/api/specials/add', json={'store':'coles','offer_id':offer['offer_id'],
+            'product_id':added.json()['product_id']})
+        assert repeated.status_code==200 and repeated.json()['outcome']=='already_on_order'
+        assert conn.execute('SELECT count(*) FROM shopping_list').fetchone()[0]==2
+        from scripts.aldi_specials import refresh
+        class BrokenSession:
+            def get(self, *args, **kwargs): raise RuntimeError('offline')
+        before = conn.execute('SELECT count(*) FROM aldi_special_offers').fetchone()[0]
+        try: refresh(conn, session=BrokenSession(), today=today)
+        except RuntimeError: pass
+        else: raise AssertionError('failed fetch must be reported')
+        assert conn.execute('SELECT count(*) FROM aldi_special_offers').fetchone()[0]==before
+        conn.close()
+asyncio.run(run())
+'''], cwd=ROOT, env=env, text=True, capture_output=True, timeout=60)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_aldi_page_parser_keeps_only_bounded_food_categories_and_real_cards(self):
+        from datetime import date
+        from scripts.aldi_specials import dated_pages, parse_offer_cards
+        index = '''<a href="/special-buys/2026-10-28?theme=Grocery+Specials">Food</a>
+        <a href="/special-buys/2026-10-28?theme=Limited+Time+Only+Meat">Meat</a>
+        <a href="/special-buys/2026-10-28?theme=Kids+Toys+and+Books">Toys</a>
+        <a href="/special-buys/2026-11-30?theme=Grocery+Specials">Too far</a>'''
+        pages = dated_pages(index, date(2026, 10, 25))
+        self.assertEqual([p[1] for p in pages], ['Grocery Specials', 'Limited Time Only Meat'])
+        html = '''<div id="product-tile-123" class="product-teaser-item"><div class="product-tile" title="Bleach Tablets Lemon 40 Pack"></div>
+        On Sale Wed 28 Oct WHITE KING Bleach Tablets Lemon 40 Pack 40 each ($0.10 per 1 each) $3.99</div>
+        '''
+        offers = parse_offer_cards(html, date(2026,10,28), 'Grocery Specials', 'https://www.aldi.com.au/special-buys/2026-10-28?theme=Grocery+Specials')
+        self.assertEqual(len(offers), 1)
+        self.assertEqual(offers[0]['item_id'], '123')
+        self.assertEqual(offers[0]['name'], 'Bleach Tablets Lemon 40 Pack')
+        self.assertEqual(offers[0]['brand'], 'WHITE KING')
+        self.assertEqual(offers[0]['price'], 3.99)
+        self.assertEqual(offers[0]['offer_date'], '2026-10-28')

@@ -1,0 +1,135 @@
+import json
+from datetime import date, datetime, timedelta
+from zoneinfo import ZoneInfo
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
+
+from ..auth import current_user
+from ..db import get_db, row, rows
+from .shopping import add_item, resolve_list
+from .pricing import check_product
+
+router = APIRouter(prefix='/api/specials', tags=['specials'], dependencies=[Depends(current_user)])
+STORES = {
+    'aldi': ('aldi_special_offers', 'offer_id', 'name'),
+    'coles': ('coles_catalogue', 'coles_id', 'name'),
+    'iga': ('iga_catalogue', 'item_id', 'name'),
+    'woolworths': ('woolworths_catalogue', 'stockcode', 'name'),
+}
+
+
+def _freshness(db, store):
+    if store == 'aldi':
+        return row(db.execute('SELECT MAX(fetched_at) AS at FROM aldi_special_offers'))
+    table = STORES[store][0]
+    return row(db.execute(f'SELECT MAX(updated_at) AS at FROM {table}'))
+
+
+def specials(db, today=None):
+    today = today or datetime.now(ZoneInfo('Australia/Perth')).date()
+    out = []
+    status = {}
+    for store, (table, id_col, name_col) in STORES.items():
+        stamp = _freshness(db, store)
+        age = None
+        if stamp and stamp['at']:
+            try:
+                age = (datetime.fromisoformat(stamp['at']).date() - today).days * -1
+            except ValueError:
+                pass
+        status[store] = {'available': age is not None and -1 <= age <= 10,
+                         'refreshed_at': stamp['at'] if stamp else None, 'age_days': age}
+        if store == 'aldi':
+            records = rows(db.execute("""SELECT offer_id AS offer_id, item_id, brand, name, size, price,
+                NULL AS was_price, unit_price, unit_measure, offer_date, category, fetched_at AS updated_at
+                FROM aldi_special_offers WHERE offer_date>=? AND offer_date<=?
+                ORDER BY offer_date,name""", (today.isoformat(), (today + timedelta(days=14)).isoformat())))
+            if not status[store]['available']:
+                records = []
+        else:
+            records = rows(db.execute(f"""SELECT CAST({id_col} AS TEXT) AS offer_id,{id_col} AS item_id,
+                brand,name,size,price,was_price,unit_price,unit_measure,NULL AS offer_date,category,updated_at
+                FROM {table} WHERE price IS NOT NULL AND was_price IS NOT NULL AND was_price>price
+                  AND updated_at>=datetime('now','-10 days') ORDER BY name"""))
+        if store != 'aldi' and not status[store]['available']:
+            records = []
+        for rec in records:
+            link = row(db.execute('SELECT product_id FROM product_store_links WHERE store=? AND store_item_id=?',
+                                  (store, str(rec['item_id']))))
+            rec['product_id'] = link['product_id'] if link else None
+            rec.update(store=store, saving=round(rec['was_price'] - rec['price'], 2) if rec['was_price'] else None,
+                       offer_state=('active' if rec.get('offer_date') == today.isoformat() else 'upcoming')
+                       if rec.get('offer_date') else None)
+            out.append(rec)
+    out.sort(key=lambda x: (x['store'], x.get('offer_date') or '', x['name'].casefold()))
+    return {'offers': out, 'sources': status, 'aldi_caveat': 'Prices may vary between stores and stock is limited.'}
+
+
+@router.get('')
+def list_specials(db=Depends(get_db)):
+    return specials(db)
+
+
+class AddSpecial(BaseModel):
+    store: str
+    offer_id: str = Field(min_length=1, max_length=200)
+    product_id: int | None = None
+    create_product: bool = False
+    product_name: str = Field(default='', max_length=200)
+
+
+@router.post('/add')
+def add_special(data: AddSpecial, db=Depends(get_db), user=Depends(current_user)):
+    if data.store not in STORES:
+        raise HTTPException(404, 'Unknown store')
+    snapshot = specials(db)
+    offer = next((x for x in snapshot['offers'] if x['store'] == data.store and
+                  str(x['offer_id']) == data.offer_id), None)
+    if not offer:
+        raise HTTPException(409, 'That offer is no longer available. Refresh Specials and review it again.')
+    id_col = STORES[data.store][1]
+    exact = row(db.execute('SELECT product_id FROM product_store_links WHERE store=? AND store_item_id=?',
+                           (data.store, str(offer['item_id']))))
+    if exact:
+        product_id = exact['product_id']
+        if data.product_id and data.product_id != product_id:
+            raise HTTPException(409, 'This store item is already linked to a different household product.')
+    elif data.product_id:
+        check_product(db, data.product_id)
+        conflict = row(db.execute('SELECT product_id FROM product_store_links WHERE product_id=? AND store=?',
+                                  (data.product_id, data.store)))
+        if conflict:
+            raise HTTPException(409, 'This household product already has a different match for this store.')
+        product_id = data.product_id
+    elif data.create_product and data.product_name.strip():
+        unit = row(db.execute("SELECT id FROM units WHERE name='each' COLLATE NOCASE ORDER BY id LIMIT 1"))
+        if not unit:
+            unit = row(db.execute('SELECT id FROM units ORDER BY id LIMIT 1'))
+        cur = db.execute('INSERT INTO products(name,unit_id) VALUES(?,?)', (data.product_name.strip(), unit['id']))
+        product_id = cur.lastrowid
+    else:
+        raise HTTPException(400, 'Choose an existing household product or enter a name to create one.')
+    link = row(db.execute('SELECT id FROM product_store_links WHERE product_id=? AND store=?', (product_id, data.store)))
+    with db:
+        if not link:
+            cur = db.execute("""INSERT INTO product_store_links(product_id,store,store_item_id,store_name,size,matched_by)
+                VALUES(?,?,?,?,?,?)""", (product_id,data.store,str(offer['item_id']),offer['name'],offer.get('size') or '',user['id']))
+            link_id = cur.lastrowid
+        else:
+            link_id = link['id']
+        db.execute("""INSERT INTO store_price_checks(link_id,price,was_price,unit_price,unit_measure,on_special)
+            VALUES(?,?,?,?,?,1)""", (link_id,offer['price'],offer.get('was_price'),offer.get('unit_price'),offer.get('unit_measure') or ''))
+        list_id = resolve_list(db)
+        store_snapshot = json.dumps({'store':data.store,'store_item_id':str(offer['item_id']),'offer_id':data.offer_id,'name':offer['name'],
+            'size':offer.get('size') or '', 'price':offer['price'],'offer_date':offer.get('offer_date')},sort_keys=True)
+        already = row(db.execute("""SELECT id FROM shopping_list WHERE product_id=? AND list_id=? AND done=0
+            ORDER BY id LIMIT 1""", (product_id,list_id)))
+        if already:
+            outcome, item_id = 'already_on_order', already['id']
+        else:
+            item_id = add_item(db, product_id, 1, name='', user_id=user['id'], source='special',
+                source_ref=data.offer_id, source_label=data.store, list_id=list_id,
+                store_snapshot=store_snapshot)
+            outcome = 'added'
+    return {'outcome':outcome,'product_id':product_id,'item_id':item_id,'store':data.store}

@@ -246,6 +246,14 @@ CREATE TABLE IF NOT EXISTS aldi_crawl_progress (
     done INTEGER NOT NULL DEFAULT 0
 );
 
+CREATE TABLE IF NOT EXISTS aldi_special_offers (
+    offer_id TEXT PRIMARY KEY, offer_date TEXT NOT NULL, category TEXT NOT NULL,
+    item_id TEXT NOT NULL, brand TEXT NOT NULL DEFAULT '', name TEXT NOT NULL,
+    size TEXT NOT NULL DEFAULT '', price REAL, unit_price REAL, unit_measure TEXT NOT NULL DEFAULT '',
+    source_url TEXT NOT NULL, fetched_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS aldi_special_offers_date ON aldi_special_offers(offer_date);
+
 -- IGA prices belong to one physical store, not a national range.
 CREATE TABLE IF NOT EXISTS iga_catalogue (
     item_id TEXT PRIMARY KEY,

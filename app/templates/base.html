@@ -11,7 +11,7 @@ window.USER_PREFS = {date_format: {{ (user.date_format | default('DD/MM/YYYY')) 
 <meta name="theme-color" content="#171d25">
 <link rel="icon" href="{{ base_path }}/static/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="{{ base_path }}/icon-192.png">
-<link rel="stylesheet" href="{{ base_path }}/static/style.css?v=21">
+<link rel="stylesheet" href="{{ base_path }}/static/style.css?v=22">
 <script src="{{ base_path }}/static/app.js?v=17"></script>
 <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.14.1/dist/cdn.min.js"></script>
 </head>
@@ -26,6 +26,7 @@ window.USER_PREFS = {date_format: {{ (user.date_format | default('DD/MM/YYYY')) 
   <a class="nav {{ 'on' if here == base_path + '/expiring' }}" aria-current="{{ 'page' if here == base_path + '/expiring' else 'false' }}" href="{{ base_path }}/expiring">Use by</a>
   <a class="nav {{ 'on' if here == base_path + '/scan' }}" aria-current="{{ 'page' if here == base_path + '/scan' else 'false' }}" href="{{ base_path }}/scan">Scan</a>
   <a class="nav {{ 'on' if here == base_path + '/shopping' }}" aria-current="{{ 'page' if here == base_path + '/shopping' else 'false' }}" href="{{ base_path }}/shopping">Order list</a>
+  <a class="nav {{ 'on' if here == base_path + '/specials' }}" aria-current="{{ 'page' if here == base_path + '/specials' else 'false' }}" href="{{ base_path }}/specials">Specials</a>
   <a class="nav {{ 'on' if here == base_path + '/lists' }}" aria-current="{{ 'page' if here == base_path + '/lists' else 'false' }}" href="{{ base_path }}/lists">Shopping lists</a>
   <a class="nav {{ 'on' if here.startswith(base_path + '/recipes') }}" aria-current="{{ 'page' if here.startswith(base_path + '/recipes') else 'false' }}" href="{{ base_path }}/recipes">Recipes</a>
   <a class="nav {{ 'on' if here == base_path + '/mealplan' }}" aria-current="{{ 'page' if here == base_path + '/mealplan' else 'false' }}" href="{{ base_path }}/mealplan">Meal plan</a>
