@@ -300,6 +300,10 @@ def add_special(data: AddSpecial, db=Depends(get_db), user=Depends(current_user)
                                       (existing['id'], data.store)))
             if not conflict:
                 product_id = existing['id']
+    display_name = offer['name'].strip()
+    size = (offer.get('size') or '').strip()
+    if size and size.casefold() not in display_name.casefold():
+        display_name = f'{display_name} {size}'
     link = row(db.execute('SELECT id FROM product_store_links WHERE store=? AND store_item_id=?',
                           (data.store, str(offer['item_id']))))
     list_id = resolve_list(db)
@@ -333,15 +337,18 @@ def add_special(data: AddSpecial, db=Depends(get_db), user=Depends(current_user)
                 VALUES(?,?,?,?,?,1)""", (link_id,offer['price'],offer.get('was_price'),offer.get('unit_price'),offer.get('unit_measure') or ''))
         if already:
             outcome, item_id = 'already_on_order', already['id']
-            db.execute('UPDATE shopping_list SET store_snapshot=? WHERE id=?', (store_snapshot, item_id))
+            db.execute('UPDATE shopping_list SET store_snapshot=?, display_name=? WHERE id=?',
+                       (store_snapshot, display_name, item_id))
             if not already_source:
                 record_source(db, item_id, 'special', data.offer_id, data.store, 1, user['id'])
         else:
             if product_id is None:
                 item_id = add_item(db, None, 1, name=offer['name'], user_id=user['id'], source='special',
-                    source_ref=data.offer_id, source_label=data.store, list_id=list_id, store_snapshot=store_snapshot)
+                    source_ref=data.offer_id, source_label=data.store, list_id=list_id, display_name=display_name,
+                    store_snapshot=store_snapshot)
             else:
                 item_id = add_item(db, product_id, 1, name='', user_id=user['id'], source='special',
-                    source_ref=data.offer_id, source_label=data.store, list_id=list_id, store_snapshot=store_snapshot)
+                    source_ref=data.offer_id, source_label=data.store, list_id=list_id, display_name=display_name,
+                    store_snapshot=store_snapshot)
             outcome = 'added'
     return {'outcome':outcome,'product_id':product_id,'item_id':item_id,'store':data.store}

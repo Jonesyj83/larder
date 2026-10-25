@@ -222,6 +222,8 @@ async def run():
         exact_added = await c.post('/api/specials/add', json={'store':'coles','offer_id':'6'})
         assert exact_added.status_code == 200 and exact_added.json()['product_id']==exact_product, exact_added.text
         check_conn=db.connect()
+        exact_item=check_conn.execute('SELECT display_name FROM shopping_list WHERE product_id=?',(exact_product,)).fetchone()
+        assert exact_item and exact_item['display_name']=='exact reusable product 1kg'
         checks_before=check_conn.execute('SELECT count(*) FROM store_price_checks WHERE link_id=?',(conflict_link,)).fetchone()[0]
         check_conn.close()
         conflicting_add = await c.post('/api/specials/add', json={'store':'coles','offer_id':'7'})
@@ -261,7 +263,8 @@ async def run():
         added_item_id = conn.execute("SELECT item_id FROM shopping_sources WHERE kind='special' AND source_ref=? AND label='coles'",(offer['offer_id'],)).fetchone()[0]
         item = conn.execute('SELECT product_id,name,list_id,display_name,store_snapshot FROM shopping_list WHERE id=?',(added_item_id,)).fetchone()
         count = conn.execute('SELECT count(*) FROM shopping_list').fetchone()[0]
-        assert item['product_id'] is None and item['name']=='Woolworths 6 Pack Beef Sausages 505g' and item['display_name'] is None
+        assert item['product_id'] is None and item['name']=='Woolworths 6 Pack Beef Sausages 505g'
+        assert item['display_name']=='Woolworths 6 Pack Beef Sausages 505g'
         assert '"name": "Woolworths 6 Pack Beef Sausages 505g"' in item['store_snapshot'] and '"size": "505g"' in item['store_snapshot'] and '"price": 2.0' in item['store_snapshot']
         assert conn.execute("SELECT 1 FROM product_store_links WHERE store='coles' AND store_item_id='1'").fetchone() is None
         assert conn.execute('SELECT count(*) FROM products').fetchone()[0] == products_before_specials
