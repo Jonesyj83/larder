@@ -209,13 +209,13 @@ const reversed = buildHistoryChart({stores:stores.slice().reverse().map(entry), 
 const partial = buildHistoryChart({stores:[entry('woolworths'),entry('aldi')], purchases:[]});
 const colours = Object.fromEntries(first.stores.map(s => [s.store,s.colour]));
 assert.deepEqual(colours, {
-  aldi:'var(--store-aldi)', coles:'var(--store-coles)',
-  iga:'var(--store-iga)', woolworths:'var(--store-wool)'
+  aldi:'#E69F00', coles:'#56B4E9',
+  iga:'#CC79A7', woolworths:'#009E73'
 });
 assert.deepEqual(reversed.stores.map(s => s.store), stores);
 assert.deepEqual(Object.fromEntries(reversed.stores.map(s => [s.store,s.colour])), colours);
 assert.deepEqual(Object.fromEntries(partial.stores.map(s => [s.store,s.colour])), {
-  aldi:'var(--store-aldi)', woolworths:'var(--store-wool)'
+  aldi:'#E69F00', woolworths:'#009E73'
 });
 assert.equal(new Set(Object.values(colours)).size, 4);
 assert.deepEqual(first.stores.map(s => s.points[0].y), [95,95,95,95]);

@@ -4,7 +4,7 @@ What's changed, newest first. Not bothering with version numbers yet, just dates
 
 ## 2026-10-25
 
-- Price-history lines now keep each retailer's colour and use distinct line and point styles when their histories overlap.
+- Price-history chart uses distinct retailer colours and line/point styles, including when histories overlap.
 - Order list retailer tiles sit further left beside a taller landscape price graph;
   tablet rows stack cleanly with all controls available.
 - Order list store prices use a narrower, centered 2×2 grid that fits small screens.

@@ -301,7 +301,7 @@ function drawHistory(svg, chart) {
   chart.purchases.forEach(p => dot(p, 'var(--text)', true));
 }
 const historyStoreNames = {woolworths:'Woolworths', coles:'Coles', aldi:'Aldi', iga:'IGA'};
-const historyStoreColours = {aldi:'var(--store-aldi)', coles:'var(--store-coles)', iga:'var(--store-iga)', woolworths:'var(--store-wool)'};
+const historyStoreColours = {aldi:'#E69F00', coles:'#56B4E9', iga:'#CC79A7', woolworths:'#009E73'};
 const historyStoreDashes = {aldi:'', coles:'7 3', iga:'2 3', woolworths:'8 2 2 2'};
 function buildHistoryChart(history) {
   const timestamp = p => {
