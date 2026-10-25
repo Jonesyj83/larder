@@ -7,7 +7,7 @@
   </div>
   <div class="special-filters">
     <div class="special-deal-tabs" role="group" aria-label="Offer type" x-show="active!=='aldi'">
-      <button type="button" :aria-pressed="dealMode==='grocery'" :class="{on:dealMode==='grocery'}" @click="setDeals('grocery')">Grocery deals</button>
+      <button type="button" :aria-pressed="dealMode==='grocery'" :class="{on:dealMode==='grocery'}" @click="setDeals('grocery')">Everyday deals</button>
       <button type="button" :aria-pressed="dealMode==='alcohol'" :class="{on:dealMode==='alcohol'}" @click="setDeals('alcohol')">Alcohol</button>
       <button type="button" :aria-pressed="dealMode==='all'" :class="{on:dealMode==='all'}" @click="setDeals('all')">All deals</button>
     </div>
@@ -15,7 +15,7 @@
       <select x-model="category" @change="filterCategory()"><option value="">All categories</option><template x-for="item in categories" :key="item"><option :value="item" x-text="item"></option></template></select>
     </label>
   </div>
-  <p class="muted small" x-show="active!=='aldi'">Alcohol is grouped from retailer category data. Items without clear alcohol metadata stay in Grocery deals and All deals.</p>
+  <p class="muted small" x-show="active!=='aldi'">Alcohol is grouped from retailer category data. Items without clear alcohol metadata stay in Everyday deals and All deals.</p>
   <div class="special-search" x-show="active!=='aldi'"><label>Search offers <input type="search" x-model="query" @input.debounce.250ms="search()" placeholder="Search this store's catalogue"></label><button type="button" @click="clearSearch()" x-show="query">Clear</button></div>
   <p class="muted" x-show="loading">Loading offers…</p><p class="notice" x-show="error" x-text="error"></p>
   <p class="notice" x-show="active==='aldi'">Prices may vary between stores and stock is limited.</p>

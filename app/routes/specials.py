@@ -17,12 +17,19 @@ STORES = {
     'iga': ('iga_catalogue', 'item_id', 'name'),
     'woolworths': ('woolworths_catalogue', 'stockcode', 'name'),
 }
-ALCOHOL_LABELS = {'alcohol', 'liquor', 'wine', 'beer', 'spirits', 'cider', 'premixed drinks',
-                  'gin', 'vodka', 'whisky', 'whiskey', 'liqueur'}
+WOOLWORTHS_CATEGORY_LABELS = {
+    '1-E5BEE36E': 'Fruit & Veg', '1_D5A2236': 'Meat, Seafood & Deli',
+    '1_3151F6F': 'Dinner', '1_6E4F4E4': 'Dairy, Eggs & Fridge',
+    '1_DEB537E': 'Bakery', '1_ACA2FC2': 'Freezer', '1_717445A': 'Snacks & Confectionery',
+    '1_39FD49C': 'Pantry', '1_F229FBE': 'Drinks', '1_5AF3A0A': 'Drinks',
+    '1_8E4DA6F': 'Alcohol', '1_8D61DD6': 'Front of Store', '1_894D0A8': 'Health & Beauty',
+    '1_9851658': 'Household', '1_2432B58': 'Household', '1_717A94B': 'Baby',
+    '1_61D6FEB': 'Pet', '1_DEA3ED5': 'Lunch Box',
+}
 
 
-def _taxonomy(classification):
-    """Return the source's merchandise path and whether it identifies alcohol."""
+def _taxonomy(classification, native_category='', store=''):
+    """Return a readable source category and its native alcohol classification."""
     try:
         data = json.loads(classification or '{}')
     except (TypeError, ValueError):
@@ -33,31 +40,52 @@ def _taxonomy(classification):
     retailer = data.get('retailer') if isinstance(data, dict) else {}
     heir = retailer.get('merchandiseHeir') if isinstance(retailer, dict) else {}
     group = heir.get('categoryGroup') if isinstance(heir, dict) else None
-    alcohol = str(group or '').casefold() == 'liquor' or any(
-        label.casefold() in ALCOHOL_LABELS for label in labels)
+    native = str(native_category or '').strip()
+    if store == 'woolworths':
+        alcohol = native == '1_8E4DA6F'
+    elif store == 'coles':
+        alcohol = native.casefold() == 'liquorland' or str(group or '').casefold() == 'liquor'
+    elif store == 'iga':
+        alcohol = native.casefold().replace('_', ' ') == 'liquor food'
+    else:
+        alcohol = str(group or '').casefold() == 'liquor'
     # The second breadcrumb level is the useful browse grouping (e.g. Wine,
     # Pantry, Spirits); use the root when the source has no deeper level.
     category = next((str(path[1]).strip() for path in paths if len(path) > 1 and str(path[1]).strip()), None)
     if not category:
         category = next((str(path[0]).strip() for path in paths if path and str(path[0]).strip()), None)
+    if native and store == 'woolworths' and native in WOOLWORTHS_CATEGORY_LABELS:
+        category = WOOLWORTHS_CATEGORY_LABELS[native]
+    elif native and store == 'coles' and native.casefold() == 'liquorland':
+        category = 'Liquorland'
+    elif native and store == 'iga' and native.casefold().replace('_', ' ') == 'liquor food':
+        category = 'Liquor'
     return category, alcohol, labels
 
 
-def _alcohol_sql(alias):
-    # COALESCE is essential: unknown metadata must remain in grocery/default.
-    return f"(COALESCE(lower(json_extract({alias}.classification,'$.retailer.merchandiseHeir.categoryGroup'))='liquor',0) OR EXISTS (SELECT 1 FROM json_each({alias}.classification,'$.primary') p JOIN json_each(p.value) l WHERE lower(l.value) IN ('alcohol','liquor','wine','beer','spirits','cider','premixed drinks','gin','vodka','whisky','whiskey','liqueur')))"
+def _alcohol_sql(alias, store):
+    native = {'woolworths': f"{alias}.category='1_8E4DA6F'",
+              'coles': f"lower({alias}.category)='liquorland'",
+              'iga': f"lower(replace({alias}.category,'_',' '))='liquor food'"}.get(store, '0')
+    # Native source categories and Coles' merchandise group identify alcohol;
+    # arbitrary path labels can describe non-alcohol products such as wine gums.
+    return f"({native} OR COALESCE(lower(json_extract({alias}.classification,'$.retailer.merchandiseHeir.categoryGroup'))='liquor',0))"
 
 
-def _category_sql(alias):
-    return f"EXISTS (SELECT 1 FROM json_each({alias}.classification,'$.primary') p JOIN json_each(p.value) l WHERE l.value = ?)"
+def _category_sql(alias, store):
+    native = {'woolworths': f"(lower(?)='alcohol' AND {alias}.category='1_8E4DA6F')",
+              'coles': f"(lower(?)='liquorland' AND lower({alias}.category)='liquorland')",
+              'iga': f"(lower(?)='liquor' AND lower(replace({alias}.category,'_',' '))='liquor food')"}.get(store, '0')
+    return f"({native} OR EXISTS (SELECT 1 FROM json_each({alias}.classification,'$.primary') p JOIN json_each(p.value) l WHERE l.value = ?))"
 
 
-def _special_categories(db, store, where, params):
+def _special_categories(db, store, where, params, deals):
     table = STORES[store][0]
-    data = rows(db.execute(f'SELECT DISTINCT classification FROM {table} c WHERE {where}', params))
+    deal_filter = '' if deals == 'all' else (' AND ' if where else ' WHERE ') + (_alcohol_sql('c', store) if deals == 'alcohol' else f'NOT {_alcohol_sql("c", store)}')
+    data = rows(db.execute(f'SELECT DISTINCT classification,category FROM {table} c WHERE {where}{deal_filter}', params))
     labels = set()
     for item in data:
-        category, _, _ = _taxonomy(item['classification'])
+        category, _, _ = _taxonomy(item['classification'], item['category'], store)
         if category:
             labels.add(category)
     return sorted(labels, key=str.casefold)
@@ -159,19 +187,19 @@ def specials_page(db, store, page=1, page_size=50, q='', category='', deals='gro
         categories = rows(db.execute(f'SELECT DISTINCT category FROM {table} WHERE {category_where} ORDER BY category', [*params, *search_params]))
         categories = sorted({r['category'] for r in categories if r['category']}, key=str.casefold)
     else:
-        categories = _special_categories(db, store, f"{where}{search}", [*params, *search_params])
+        categories = _special_categories(db, store, f"{where}{search}", [*params, *search_params], deals)
     deal_filter = ''
     if store != 'aldi' and deals == 'alcohol':
-        deal_filter = f' AND {_alcohol_sql("c")}'
+        deal_filter = f' AND {_alcohol_sql("c", store)}'
     elif store != 'aldi' and deals != 'all':
-        deal_filter = f' AND NOT {_alcohol_sql("c")}'
+        deal_filter = f' AND NOT {_alcohol_sql("c", store)}'
     filter_params = []
     if category:
         if store == 'aldi':
             where += ' AND c.category=?'
         else:
-            where += ' AND ' + _category_sql('c')
-        filter_params.append(category)
+            where += ' AND ' + _category_sql('c', store)
+        filter_params.extend((category, category) if store != 'aldi' else (category,))
     where += deal_filter
     query_params = [*params, *filter_params, *search_params]
     total = row(db.execute(f'SELECT COUNT(*) AS n FROM {table} c WHERE {where}{search}', query_params))['n']
@@ -185,7 +213,7 @@ def specials_page(db, store, page=1, page_size=50, q='', category='', deals='gro
     records = rows(db.execute(select, [store, *query_params, page_size, offset]))
     for rec in records:
         if store != 'aldi':
-            rec['category'], rec['is_alcohol'], _ = _taxonomy(rec.pop('classification', '{}'))
+            rec['category'], rec['is_alcohol'], _ = _taxonomy(rec.pop('classification', '{}'), rec.get('category'), store)
         else:
             rec['is_alcohol'] = False
         rec.update(store=store, saving=round(rec['was_price'] - rec['price'], 2) if rec['was_price'] else None,
