@@ -12,7 +12,7 @@
       <button type="button" :aria-pressed="dealMode==='all'" :class="{on:dealMode==='all'}" @click="setDeals('all')">All deals</button>
     </div>
     <label class="special-category">Category
-      <select x-model="category" @change="filterCategory()"><option value="">All categories</option><template x-for="item in categories" :key="item"><option :value="item" x-text="item"></option></template></select>
+      <select x-model="category" @change="filterCategory()"><option value="">All categories</option><template x-for="item in categories" :key="item.value"><option :value="item.value" x-text="item.label"></option></template></select>
     </label>
   </div>
   <p class="muted small" x-show="active!=='aldi'">Alcohol is grouped from retailer category data. Items without clear alcohol metadata stay in Everyday deals and All deals.</p>

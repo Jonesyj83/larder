@@ -9,6 +9,24 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class SpecialsFlow(unittest.TestCase):
+    def test_woolworths_category_labels_match_the_live_source_tree(self):
+        from app.pricing.stores import WOOLWORTHS_CATALOGUE_CATEGORIES
+        from app.routes.specials import WOOLWORTHS_CATEGORY_LABELS
+
+        expected = {
+            '1-E5BEE36E': 'Fruit & Veg', '1_D5A2236': 'Poultry, Meat & Seafood',
+            '1_3151F6F': 'Deli', '1_6E4F4E4': 'Dairy, Eggs & Fridge',
+            '1_DEB537E': 'Bakery', '1_ACA2FC2': 'Freezer',
+            '1_717445A': 'Snacks & Confectionery', '1_39FD49C': 'Pantry',
+            '1_F229FBE': 'International Foods', '1_5AF3A0A': 'Drinks',
+            '1_8E4DA6F': 'Beer, Wine & Spirits', '1_8D61DD6': 'Beauty',
+            '1_894D0A8': 'Personal Care', '1_9851658': 'Health & Wellness',
+            '1_2432B58': 'Cleaning & Maintenance', '1_717A94B': 'Baby',
+            '1_61D6FEB': 'Pet', '1_DEA3ED5': 'Home & Lifestyle',
+        }
+        self.assertEqual(set(WOOLWORTHS_CATALOGUE_CATEGORIES), set(expected))
+        self.assertEqual(WOOLWORTHS_CATEGORY_LABELS, expected)
+
     def test_retailer_category_and_alcohol_filters_use_catalogue_metadata(self):
         with tempfile.TemporaryDirectory(prefix='larder-specials-taxonomy-') as data:
             env = dict(os.environ, LARDER_DATA=data, PYTHONPATH=str(ROOT), PYTHONDONTWRITEBYTECODE='1')
@@ -22,16 +40,16 @@ async def run():
   await c.post('/api/auth/setup',json={'username':'home','password':'temporary-test-password'})
   x=db.connect()
   rows=[('coles_catalogue','coles_id',1,'Coles wine','{}','liquorland'),
-        ('coles_catalogue','coles_id',2,'Coles oats','{"primary":[["Pantry","Breakfast"]]}',''),
-        ('coles_catalogue','coles_id',6,'Coles oats family pack','{"primary":[["Pantry","Breakfast"]]}',''),
+        ('coles_catalogue','coles_id',2,'Coles oats','{"primary":[["Pantry","Breakfast"]]}','pantry'),
+        ('coles_catalogue','coles_id',6,'Coles oats family pack','{"primary":[["Pantry","Breakfast"]]}','pantry'),
         ('coles_catalogue','coles_id',5,'Wine gums','{}',''),
         ('iga_catalogue','item_id','i1','IGA wine','{}','Liquor_Food'),
-        ('iga_catalogue','item_id','i2','IGA oats','{"primary":[["Grocery","Pantry","Breakfast"]]}',''),
-        ('iga_catalogue','item_id','i6','IGA oats family pack','{"primary":[["Grocery","Pantry","Breakfast"]]}',''),
+        ('iga_catalogue','item_id','i2','IGA oats','{"primary":[["Grocery","Pantry","Breakfast"]]}','pantry'),
+        ('iga_catalogue','item_id','i6','IGA oats family pack','{"primary":[["Grocery","Pantry","Breakfast"]]}','pantry'),
         ('iga_catalogue','item_id','i5','Wine gums','{}',''),
         ('woolworths_catalogue','stockcode',3,'Woolworths vodka','{}','1_8E4DA6F'),
-        ('woolworths_catalogue','stockcode',4,'Woolworths oats','{"primary":[["Pantry","Breakfast"]]}',''),
-        ('woolworths_catalogue','stockcode',6,'Woolworths oats family pack','{"primary":[["Pantry","Breakfast"]]}',''),
+        ('woolworths_catalogue','stockcode',4,'Woolworths oats','{"primary":[["Pantry","Breakfast"]]}','1_39FD49C'),
+        ('woolworths_catalogue','stockcode',6,'Woolworths oats family pack','{"primary":[["Pantry","Breakfast"]]}','1_39FD49C'),
         ('woolworths_catalogue','stockcode',5,'Wine gums','{}','')]
   for table,key,i,name,classification,native_category in rows:
    x.execute(f"INSERT INTO {table}({key},name,price,was_price,category,classification,updated_at) VALUES(?,?,2,4,?,?,datetime('now'))",(i,name,native_category,classification))
@@ -43,22 +61,30 @@ async def run():
    assert len(all_deals['offers'])==4,all_deals
    alc=(await c.get('/api/specials',params={'store':store,'deals':'alcohol'})).json()
    assert len(alc['offers'])==1,alc
-   native_label={'coles':'Liquorland','iga':'Liquor','woolworths':'Alcohol'}[store]
-   assert native_label not in d['categories'] and alc['categories']==[native_label],(d['categories'],alc['categories'])
+   native_label={'coles':'Liquorland','iga':'Liquor','woolworths':'Beer, Wine & Spirits'}[store]
+   assert native_label not in [item['label'] for item in d['categories']] and alc['categories']==[{'value': {'coles':'liquorland','iga':'Liquor_Food','woolworths':'1_8E4DA6F'}[store], 'label':native_label}],(d['categories'],alc['categories'])
    assert any(o['category'] for o in all_deals['offers'])
    assert alc['offers'][0]['is_alcohol'] is True
    assert all_deals['categories']
+   assert len(all_deals['categories'])==2 and all(isinstance(item,dict) and set(item)=={'value','label'} for item in all_deals['categories']),all_deals['categories']
+   pantry_value={'coles':'pantry','iga':'pantry','woolworths':'1_39FD49C'}[store]
+   alcohol_value={'coles':'liquorland','iga':'Liquor_Food','woolworths':'1_8E4DA6F'}[store]
+   assert {item['value'] for item in d['categories']}=={pantry_value},d['categories']
+   assert {item['value'] for item in alc['categories']}=={alcohol_value},alc['categories']
    if store=='woolworths':
-    assert 'Alcohol' in all_deals['categories'] and all(not c.startswith('1_') for c in all_deals['categories']),all_deals['categories']
-   choice=native_label
+    assert {'value':'1_8E4DA6F','label':'Beer, Wine & Spirits'} in all_deals['categories'] and all(not c['value'].startswith('1') or c['label'] for c in all_deals['categories']),all_deals['categories']
+   choice={'coles':'liquorland','iga':'Liquor_Food','woolworths':'1_8E4DA6F'}[store]
    category=(await c.get('/api/specials',params={'store':store,'deals':'all','category':choice})).json()
    assert len(category['offers'])==1 and category['offers'][0]['is_alcohol'],category
+   assert category['offers'][0]['category']==native_label
    composed=(await c.get('/api/specials',params={'store':store,'deals':'all','category':choice,'q':'wine','page_size':1})).json()
    expected=1 if store!='woolworths' else 0
    assert composed['pagination']['total']==expected,composed
    assert len(composed['offers'])==expected
-   first=(await c.get('/api/specials',params={'store':store,'category':'Pantry','q':'oats','page_size':1})).json()
-   second=(await c.get('/api/specials',params={'store':store,'category':'Pantry','q':'oats','page_size':1,'page':2})).json()
+   searched=(await c.get('/api/specials',params={'store':store,'deals':'all','q':'oats'})).json()
+   assert searched['categories']==[{'value':{'coles':'pantry','iga':'pantry','woolworths':'1_39FD49C'}[store],'label':'Pantry'}],searched['categories']
+   first=(await c.get('/api/specials',params={'store':store,'category':{'coles':'pantry','iga':'pantry','woolworths':'1_39FD49C'}[store],'q':'oats','page_size':1})).json()
+   second=(await c.get('/api/specials',params={'store':store,'category':{'coles':'pantry','iga':'pantry','woolworths':'1_39FD49C'}[store],'q':'oats','page_size':1,'page':2})).json()
    assert first['pagination']['total']==2 and first['pagination']['has_next'],first
    assert second['pagination']['has_previous'] and len(second['offers'])==1,second
 asyncio.run(run())
@@ -70,6 +96,7 @@ asyncio.run(run())
         for label in ('Everyday deals', 'Alcohol', 'All deals', 'All categories'):
             self.assertIn(label, template)
         self.assertIn("'&category='+encodeURIComponent(this.category)+'&deals='+this.dealMode", template)
+        self.assertIn(':value="item.value" x-text="item.label"', template)
         self.assertIn('x-model="query" @input.debounce.250ms="search()"', template)
         self.assertIn('x-model="productQuery" @input.debounce.200ms="searchProducts()"', template)
         self.assertIn("query:'',productQuery:'',newName:''", template)
@@ -140,7 +167,7 @@ async def run():
         aldi_offer = next(x for x in aldi_page.json()['offers'] if x['item_id']=='aldi-sku-731')
         assert aldi_offer['offer_id']=='active:'+date.today().isoformat()
         assert aldi_offer['product_id'] == existing_product
-        assert 'Grocery Specials' in aldi_page.json()['categories']
+        assert aldi_page.json()['categories'] == [{'value':'Grocery Specials','label':'Grocery Specials'}]
         aldi_category = await c.get('/api/specials', params={'store':'aldi','category':'Grocery Specials'})
         assert [x['item_id'] for x in aldi_category.json()['offers']] == ['aldi-sku-731']
         bounded = await c.get('/api/specials?store=coles&page=1&page_size=1000')

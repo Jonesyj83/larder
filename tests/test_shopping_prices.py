@@ -163,7 +163,7 @@ assert.equal(calls.length, 0);
             self.assertIn(['store-chip-product'], parser.parents[name])
         self.assertEqual(tile.count('class="store-price"'), 1)
         self.assertIn("'is-matched'", tile)
-        self.assertIn('style.css?v=22', (ROOT / 'app/templates/base.html').read_text())
+        self.assertIn('style.css?v=23', (ROOT / 'app/templates/base.html').read_text())
 
     def test_order_price_grid_is_capped_left_aligned_and_fluid(self):
         css = (ROOT / 'app/static/style.css').read_text()
