@@ -163,16 +163,40 @@ assert.equal(calls.length, 0);
             self.assertIn(['store-chip-product'], parser.parents[name])
         self.assertEqual(tile.count('class="store-price"'), 1)
         self.assertIn("'is-matched'", tile)
-        self.assertIn('style.css?v=20', (ROOT / 'app/templates/base.html').read_text())
+        self.assertIn('style.css?v=21', (ROOT / 'app/templates/base.html').read_text())
 
-    def test_order_price_grid_is_capped_centered_and_fluid(self):
+    def test_order_price_grid_is_capped_left_aligned_and_fluid(self):
         css = (ROOT / 'app/static/style.css').read_text()
         grid = re.search(r'(?m)^\.store-chips \{([^}]+)\}', css).group(1)
         self.assertIn('grid-template-columns: repeat(2, minmax(0, 1fr))', grid)
         order = re.search(r'(?m)^\.shopping-page \.store-chips \{([^}]+)\}', css).group(1)
-        for declaration in ('width: 100%', 'max-width: 300px', 'min-width: 0', 'justify-self: center'):
+        for declaration in ('width: 100%', 'max-width: 300px', 'min-width: 0', 'justify-self: start'):
             self.assertIn(declaration, order)
         self.assertIn('.shopping-page .store-chips .store-picker { left: 0; right: 0; min-width: 0;', css)
+        # Enlarging Order history must not change Stock's shared sparkline.
+        shared = re.search(r'(?m)^\.shop-trend svg \{([^}]+)\}', css).group(1)
+        self.assertIn('max-height: 44px', shared)
+        chart_rule = re.search(r'(?m)^\.shopping-page \.shop-trend svg \{([^}]+)\}', css)
+        assert chart_rule is not None
+        order_chart = chart_rule.group(1)
+        self.assertIn('height: auto', order_chart)
+        self.assertIn('max-height: 84px', order_chart)
+        history_rule = re.search(r'(?m)^\.shopping-page \.shop-trend \.history-trigger \{([^}]+)\}', css)
+        assert history_rule is not None
+        self.assertIn('width: 220px', history_rule.group(1))
+        template = (ROOT / 'app/templates/shopping.html').read_text()
+        self.assertIn('viewBox="0 0 560 210"', template)
+        self.assertIn('@click="openHistory(i, $el)"', template)
+        desktop_rule = re.search(r'@media \(min-width: 1151px\) \{.*?grid-template-columns: ([^;]+);', css, re.S)
+        assert desktop_rule is not None
+        desktop = desktop_rule.group(1)
+        self.assertIn('minmax(260px, 300px)', desktop)
+        self.assertIn('minmax(220px, 1.5fr)', desktop)
+        tablet_rule = re.search(r'@media \(min-width: 741px\) and \(max-width: 1150px\) \{.*?grid-template-columns: ([^;]+);', css, re.S)
+        assert tablet_rule is not None
+        self.assertTrue(tablet_rule.group(1).endswith('220px'))
+        self.assertIn('"check name qty" "chips chips trend" "actions actions actions"', css)
+        self.assertIn('"check name qty" "chips chips chips" "trend trend trend" "actions actions actions"', css)
 
     def test_compact_order_fixture_exercises_match_states_and_pack_formats(self):
         fixture = json.loads((ROOT / 'tests/fixtures/compact_order_tiles.json').read_text())

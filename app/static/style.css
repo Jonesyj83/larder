@@ -632,8 +632,8 @@ button.danger, .btn.danger { border-color: transparent; font-weight: 400; }
 .substitute-mark { color: var(--muted); font-size: .75rem; line-height: 1; }
 .store-chip .store-label { font-size: .6rem; font-weight: 400; line-height: 1.2; color: var(--sc); }
 .store-chip .store-price { font-size: .78rem; font-weight: 600; line-height: 1.3; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
-/* Keep the Order grid centered within its price column and fluid on narrow screens. */
-.shopping-page .store-chips { width: 100%; max-width: 300px; min-width: 0; justify-self: center; }
+/* Keep the compact Order price block against the left of its column. */
+.shopping-page .store-chips { width: 100%; max-width: 300px; min-width: 0; justify-self: start; }
 /* Two compact lines; the product title yields space to the pack size. */
 .shopping-page .store-chip { min-width: 0; padding: 3px 5px; gap: 1px; container-type: inline-size; }
 .shopping-page .store-chip-heading { width: 100%; gap: 2px; white-space: nowrap; line-height: 1.2; }
@@ -736,8 +736,31 @@ button.danger, .btn.danger { border-color: transparent; font-weight: 400; }
   .plain-row .shop-actions { grid-area: auto; grid-column: 2 / -1; }
 }
 
-@media (min-width: 741px) {
-  .shopping-page .shop-row:not(.plain-row) { grid-template-columns: 56px minmax(100px, 1fr) minmax(180px, 1.6fr) 100px 92px 150px; }
+/* Order-only chart sizing; Stock keeps the shared compact sparkline. */
+.shopping-page .shop-trend { min-height: 84px; align-items: flex-start; }
+.shopping-page .shop-trend .history-trigger { width: 220px; max-width: 100%; }
+.shopping-page .shop-trend svg { display: block; width: 100%; height: auto; max-height: 84px; }
+@media (min-width: 1151px) {
+  .shopping-page .shop-row:not(.plain-row) {
+    grid-template-columns: 56px minmax(160px, .5fr) minmax(260px, 300px) minmax(220px, 1.5fr) 92px 150px;
+  }
+}
+@media (min-width: 741px) and (max-width: 1150px) {
+  .shopping-page .shop-row:not(.plain-row) {
+    grid-template-columns: 56px 300px 220px;
+    grid-template-areas: "check name qty" "chips chips trend" "actions actions actions";
+  }
+  .shopping-page .shop-identity { grid-area: check; }
+  .shopping-page .shop-product { grid-area: name; }
+  .shopping-page .store-chips { grid-area: chips; }
+  .shopping-page .qty-col { grid-area: qty; }
+  .shopping-page .shop-trend { grid-area: trend; }
+  .shopping-page .shop-actions { grid-area: actions; }
+}
+@media (max-width: 600px) {
+  .shopping-page .shop-row:not(.plain-row) {
+    grid-template-areas: "check name qty" "chips chips chips" "trend trend trend" "actions actions actions";
+  }
 }
 
 .add-product-search { position: relative; flex: 1; min-width: 0; }
