@@ -66,6 +66,73 @@ const api = async (path, options) => {
 })().catch(e => {console.error(e); process.exit(1);});
 ''')
 
+    def test_order_tiles_show_saved_match_details_and_keep_generic_picker_query(self):
+        template = (ROOT / 'app/templates/shopping.html').read_text()
+        tile = template.split('class="store-chip"', 1)[1].split('</button>', 1)[0]
+        self.assertIn('x-text="storeMatchName(i, store.store)"', tile)
+        self.assertIn('class="store-match-size"', tile)
+        self.assertIn('x-text="storeMatchStatus(i, store.store)"', tile)
+        self.assertIn(':title="storeMatchLabel(i, store.store)"', tile)
+        self.assertIn('x-show="storeLink(i, store.store)?.needs_review">Review', tile)
+        self.assertNotIn('badgePrice(', tile)
+        aria = re.search(r':aria-label="([^"]+)"', tile).group(1)
+        self.run_logic('shopping.html', r'''
+const calls = [];
+const api = async path => { calls.push(path); return []; };
+const page = shoppingPage();
+page.stores = ['aldi','coles','iga','woolworths'].map(store => ({store,enabled:1}));
+const item = {label:'full cream milk', product_id:10, links:[
+  {store:'aldi',store_item_id:'a1',store_name:'Farmdale Full Cream Milk',size:'2L',latest_check:{price:3}},
+  {store:'coles',store_item_id:'c1',store_name:'Coles Full Cream Milk 2 L',size:'2l',latest_check:{price:3.1}},
+  {store:'iga',store_item_id:'i1',store_name:'Pura Light Milk',size:'1L',is_substitute:true,needs_review:true,latest_check:{price:2}}
+]};
+assert.equal(page.storeMatchLabel(item, 'aldi'), 'Farmdale Full Cream Milk · 2L');
+assert.equal(page.storeMatchLabel(item, 'coles'), 'Coles Full Cream Milk 2 L');
+assert.equal(page.storeMatchLabel(item, 'iga'), 'Pura Light Milk · 1L');
+assert.equal(page.storeMatchName(item, 'coles'), 'Coles Full Cream Milk');
+assert.equal(page.storeMatchName(item, 'aldi'), 'Farmdale Full Cream Milk');
+assert.equal(page.storeMatchName(item, 'woolworths'), 'No match yet');
+assert.equal(page.storeMatchStatus(item, 'aldi'), 'Matched');
+assert.equal(page.storeMatchStatus(item, 'iga'), 'Similar');
+assert.equal(page.storeMatchLabel(item, 'woolworths'), 'No match yet');
+assert.equal(page.storeMatchStatus(item, 'woolworths'), '');
+const aria = (i, store) => { with (page) { return ARIA_EXPRESSION; } };
+assert.equal(aria(item, {store:'iga'}), 'IGA · Pura Light Milk · 1L · Similar · Review · $2.00');
+assert.equal(aria(item, {store:'woolworths'}), 'Woolworths · No match yet · Search for a match');
+item.links[0].needs_review = true;
+assert.equal(aria(item, {store:'aldi'}), 'Aldi · Farmdale Full Cream Milk · 2L · Matched · Review · $3.00');
+for (const [name, size, expected] of [
+  ['Milk 12L', '2L', 'Milk 12L · 2L'],
+  ['Milk 2 L bottle', '2L', 'Milk 2 L bottle'],
+  ['Milk 1L (approx.)', '1L (approx.)', 'Milk 1L (approx.)'],
+  ['Water 24 x 600mL', '24 x 600ml', 'Water 24 x 600mL'],
+  ['Flour 1.5 kg', '1.5kg', 'Flour 1.5 kg'],
+  ['Milk', '', 'Milk'],
+  ['Special <Milk>', '2L', 'Special <Milk> · 2L'],
+]) {
+  item.links[0].store_name = name; item.links[0].size = size;
+  assert.equal(page.storeMatchLabel(item, 'aldi'), expected);
+}
+item.links[0].store_name = 'Brown Onions per kg'; item.links[0].size = '';
+item.links[0].latest_check = {price:2.49,unit_price:2.49,unit_measure:'kg'};
+assert.equal(page.storeMatchLabel(item, 'aldi'), 'Brown Onions per kg · Sold by weight');
+assert.equal(page.offerPrice(item.links[0]), '$2.49/kg');
+assert.equal(calls.length, 0);
+(async () => {
+  for (const store of ['aldi','coles','iga','woolworths']) {
+    page.openPicker(item, store);
+    assert.equal(item.picker.query, 'full cream milk');
+    assert.equal(item.picker.mode, store === 'woolworths' ? 'search' : 'info');
+    item.picker.mode = 'search';
+    await page.searchMatches(item);
+    assert.equal(calls.at(-1), '/api/pricing/search?store=' + store + '&q=full%20cream%20milk');
+    page.openPicker(item, store);
+    assert.equal(item.picker, null);
+  }
+  assert.deepEqual(item.links.map(link => link.store_item_id), ['a1','c1','i1']);
+})().catch(e => {console.error(e); process.exit(1);});
+'''.replace('ARIA_EXPRESSION', aria))
+
     def test_catalogue_titles_only_remove_unintentional_trailing_repeats(self):
         self.run_logic('shopping.html', r'''
 const page = shoppingPage();
