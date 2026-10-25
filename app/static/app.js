@@ -280,24 +280,40 @@ function drawHistory(svg, chart) {
       stroke:purchase ? 'var(--card)' : colour, tabindex:0});
     add('title', {}, p.label, circle);
   };
+  const markerPath = (point, store) => {
+    const cx = x(point.x), cy = y(point.y);
+    const shapes = {
+      coles: `M${cx - 3} ${cy - 3}h6v6h-6z`,
+      iga: `M${cx} ${cy - 4}l3.5 7h-7z`,
+      woolworths: `M${cx} ${cy - 4}l4 4-4 4-4-4z`
+    };
+    const attrs = {fill:'none', stroke:historyStoreColours[store] || 'var(--muted)', 'stroke-width':1.5, tabindex:0};
+    const marker = store === 'aldi'
+      ? add('circle', {cx, cy, r:3.5, ...attrs})
+      : add('path', {d:shapes[store] || shapes.coles, ...attrs});
+    add('title', {}, point.label, marker);
+  };
   for (const series of chart.stores) {
     add('polyline', {points:series.points.map(p => x(p.x) + ',' + y(p.y)).join(' '),
-      fill:'none', stroke:series.colour, 'stroke-width':2});
-    series.points.forEach(p => dot(p, series.colour));
+      fill:'none', stroke:series.colour, 'stroke-width':2, 'stroke-dasharray':series.dash});
+    series.points.forEach(p => markerPath(p, series.store));
   }
   chart.purchases.forEach(p => dot(p, 'var(--text)', true));
 }
+const historyStoreNames = {woolworths:'Woolworths', coles:'Coles', aldi:'Aldi', iga:'IGA'};
+const historyStoreColours = {aldi:'var(--store-aldi)', coles:'var(--store-coles)', iga:'var(--store-iga)', woolworths:'var(--store-wool)'};
+const historyStoreDashes = {aldi:'', coles:'7 3', iga:'2 3', woolworths:'8 2 2 2'};
 function buildHistoryChart(history) {
   const timestamp = p => {
     const value = (p.checked_at || p.at || '').replace(' ', 'T');
     return Date.parse(value.length === 19 ? value + 'Z' : value);
   };
   const valid = p => p.price !== null && Number.isFinite(p.price) && Number.isFinite(timestamp(p));
-  const colours = ['var(--accent)', 'var(--ok)', 'var(--muted)', 'var(--warn)'];
-  const names = {woolworths:'Woolworths', coles:'Coles', aldi:'Aldi', iga:'IGA'};
-  const stores = history.stores.filter(s => s.enabled).map((s, i) => ({
-    store:s.store, name:names[s.store] || s.store, colour:colours[i % colours.length], points:s.history.filter(valid)
-  })).filter(s => s.points.length);
+  const stores = history.stores.filter(s => s.enabled).map(s => ({
+    store:s.store, name:historyStoreNames[s.store] || s.store, colour:historyStoreColours[s.store] || 'var(--muted)',
+    dash:Object.hasOwn(historyStoreDashes, s.store) ? historyStoreDashes[s.store] : '5 3', points:s.history.filter(valid)
+  })).filter(s => s.points.length)
+    .sort((a, b) => (Object.keys(historyStoreColours).indexOf(a.store) - Object.keys(historyStoreColours).indexOf(b.store)) || a.store.localeCompare(b.store));
   const purchases = history.purchases.filter(valid);
   const all = [...stores.flatMap(s => s.points), ...purchases];
   if (!all.length) return null;

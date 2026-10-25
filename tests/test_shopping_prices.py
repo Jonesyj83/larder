@@ -198,6 +198,41 @@ assert.equal(calls.length, 0);
         self.assertIn('"check name qty" "chips chips trend" "actions actions actions"', css)
         self.assertIn('"check name qty" "chips chips chips" "trend trend trend" "actions actions actions"', css)
 
+    def test_history_chart_uses_stable_store_colours_and_distinguishes_overlaps(self):
+        self.run_logic('shopping.html', r'''
+const point = {price:3, checked_at:'2026-10-01 12:00:00'};
+const entry = store => ({store, enabled:1, history:[{...point}]});
+const stores = ['aldi','coles','iga','woolworths'];
+const page = shoppingPage();
+const first = buildHistoryChart({stores:stores.map(entry), purchases:[]});
+const reversed = buildHistoryChart({stores:stores.slice().reverse().map(entry), purchases:[]});
+const partial = buildHistoryChart({stores:[entry('woolworths'),entry('aldi')], purchases:[]});
+const colours = Object.fromEntries(first.stores.map(s => [s.store,s.colour]));
+assert.deepEqual(colours, {
+  aldi:'var(--store-aldi)', coles:'var(--store-coles)',
+  iga:'var(--store-iga)', woolworths:'var(--store-wool)'
+});
+assert.deepEqual(reversed.stores.map(s => s.store), stores);
+assert.deepEqual(Object.fromEntries(reversed.stores.map(s => [s.store,s.colour])), colours);
+assert.deepEqual(Object.fromEntries(partial.stores.map(s => [s.store,s.colour])), {
+  aldi:'var(--store-aldi)', woolworths:'var(--store-wool)'
+});
+assert.equal(new Set(Object.values(colours)).size, 4);
+assert.deepEqual(first.stores.map(s => s.points[0].y), [95,95,95,95]);
+assert.deepEqual(first.stores.map(s => s.dash), ['', '7 3', '2 3', '8 2 2 2']);
+const element = tag => ({tag, children:[], attrs:{}, setAttribute(k,v){this.attrs[k]=v;}, appendChild(x){this.children.push(x);}, replaceChildren(){this.children=[];}});
+global.document = {createElementNS: (ns,tag) => element(tag)};
+const svg = element('svg'); page.drawHistory(svg, first);
+const lines = svg.children.filter(e => e.tag === 'polyline');
+assert.deepEqual(lines.map(e => e.attrs.stroke), Object.values(colours));
+assert.deepEqual(lines.map(e => e.attrs['stroke-dasharray']), ['', '7 3', '2 3', '8 2 2 2']);
+const markers = svg.children.filter(e => e.attrs.tabindex === 0);
+assert.equal(markers.length, 4);
+assert.deepEqual(markers.map(e => e.tag), ['circle','path','path','path']);
+assert.deepEqual(markers.map(e => e.attrs.stroke), Object.values(colours));
+assert.ok(markers.every(e => e.attrs.fill === 'none'));
+''')
+
     def test_compact_order_fixture_exercises_match_states_and_pack_formats(self):
         fixture = json.loads((ROOT / 'tests/fixtures/compact_order_tiles.json').read_text())
         self.run_logic('shopping.html', "const fixture = " + json.dumps(fixture) + r'''
