@@ -3,6 +3,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -121,8 +122,28 @@ asyncio.run(run())
         self.assertIn("@click=\"startAdd(offer)\"", template)
         self.assertIn(":disabled=\"adding[offer.store+':'+offer.offer_id]\"", template)
         self.assertIn("'/api/specials/add'", template)
+        self.assertIn('SPECIAL_ADD_TIMEOUT_MS=15000', template)
+        self.assertIn('Request timed out. Check Order before retrying.', template)
         load = template.split('async load(){', 1)[1].split('},async selectStore', 1)[0]
         self.assertLess(load.index('this.offers=[];'), load.index('await api(u)'))
+
+    def test_specials_add_recovers_from_api_error_and_never_settling_request(self):
+        template = (ROOT / 'app/templates/specials.html').read_text()
+        script = re.search(r'<script>(.*?)</script>', template, re.S).group(1)
+        script = script.replace('SPECIAL_ADD_TIMEOUT_MS=15000', 'SPECIAL_ADD_TIMEOUT_MS=10')
+        harness = script + r'''
+global.toast=()=>{};
+const page=specialsPage(), offer={store:'coles',offer_id:'42'};
+global.api=async()=>{throw new Error('Server unavailable')};
+await page.startAdd(offer);
+if(page.adding['coles:42']!==false || page.addError!=='Server unavailable') throw new Error('API failure did not restore button and error');
+global.api=()=>new Promise(()=>{});
+await page.startAdd(offer);
+if(page.adding['coles:42']!==false || page.addError!=='Request timed out. Check Order before retrying.') throw new Error('timeout did not restore button and explain retry');
+'''
+        result = subprocess.run(['node', '--input-type=module', '-e', harness], cwd=ROOT,
+                                text=True, capture_output=True, timeout=5)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_iga_location_is_shown_only_for_active_iga_source(self):
         template = (ROOT / 'app/templates/specials.html').read_text()

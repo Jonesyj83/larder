@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from ..auth import current_user
-from ..db import get_db, row, rows
+from ..db import begin, get_db, row, rows
 from .shopping import add_item, record_source, resolve_list
 
 router = APIRouter(prefix='/api/specials', tags=['specials'], dependencies=[Depends(current_user)])
@@ -286,6 +286,7 @@ class AddSpecial(BaseModel):
 def add_special(data: AddSpecial, db=Depends(get_db), user=Depends(current_user)):
     if data.store not in STORES:
         raise HTTPException(404, 'Unknown store')
+    begin(db)
     offer = _special_offer(db, data.store, data.offer_id)
     if not offer:
         raise HTTPException(409, 'That offer is no longer available. Refresh Specials and review it again.')
