@@ -381,6 +381,21 @@ CREATE TABLE IF NOT EXISTS shopping_sources (
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
+CREATE TABLE IF NOT EXISTS nutrient_foods (
+    fdc_id INTEGER PRIMARY KEY,
+    description TEXT NOT NULL,
+    source TEXT NOT NULL,
+    nutrients TEXT NOT NULL CHECK(json_valid(nutrients))
+);
+CREATE TABLE IF NOT EXISTS product_nutrition (
+    product_id INTEGER PRIMARY KEY REFERENCES products(id) ON DELETE CASCADE,
+    basis_amount REAL NOT NULL CHECK(basis_amount > 0),
+    basis_unit TEXT NOT NULL,
+    source TEXT NOT NULL,
+    updated_at TEXT,
+    nutrients TEXT NOT NULL CHECK(json_valid(nutrients))
+);
+
 CREATE TABLE IF NOT EXISTS recipes (
     id INTEGER PRIMARY KEY,
     nutrition_note TEXT NOT NULL DEFAULT '',
@@ -400,6 +415,9 @@ CREATE TABLE IF NOT EXISTS recipe_ingredients (
     product_id INTEGER NOT NULL REFERENCES products(id) ON DELETE CASCADE,
     amount REAL NOT NULL,
     unit_id INTEGER REFERENCES units(id),
+    nutrition_amount REAL CHECK (nutrition_amount IS NULL OR nutrition_amount >= 0),
+    nutrition_unit_id INTEGER REFERENCES units(id),
+    nutrition_amount_unknown INTEGER NOT NULL DEFAULT 0 CHECK (nutrition_amount_unknown IN (0,1)),
     note TEXT NOT NULL DEFAULT ''
 );
 
@@ -663,6 +681,16 @@ def init_db():
             conn.execute(f"ALTER TABLE users ADD COLUMN {name} TEXT NOT NULL DEFAULT '{default}'")
     if "show_prices" not in columns:
         conn.execute("ALTER TABLE users ADD COLUMN show_prices INTEGER NOT NULL DEFAULT 0")
+    ingredient_columns = {r['name'] for r in conn.execute('PRAGMA table_info(recipe_ingredients)')}
+    for name, declaration in (
+        ('nutrition_amount', 'REAL CHECK (nutrition_amount IS NULL OR nutrition_amount >= 0)'),
+        ('nutrition_unit_id', 'INTEGER REFERENCES units(id)'),
+        ('nutrition_amount_unknown', 'INTEGER NOT NULL DEFAULT 0 CHECK (nutrition_amount_unknown IN (0,1))'),
+    ):
+        if name not in ingredient_columns:
+            conn.execute(f'ALTER TABLE recipe_ingredients ADD COLUMN {name} {declaration}')
+    if "updated_at" not in {r["name"] for r in conn.execute("PRAGMA table_info(product_nutrition)")}:
+        conn.execute("ALTER TABLE product_nutrition ADD COLUMN updated_at TEXT")
     if "nutrition_note" not in {r["name"] for r in conn.execute("PRAGMA table_info(recipes)")}:
         conn.execute("ALTER TABLE recipes ADD COLUMN nutrition_note TEXT NOT NULL DEFAULT ''")
     if "nutrition" not in {r["name"] for r in conn.execute("PRAGMA table_info(recipes)")}:

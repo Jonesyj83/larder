@@ -8,10 +8,9 @@ What's changed, newest first. Not bothering with version numbers yet, just dates
   of the fixed Aldi, Coles, IGA or Woolworths lists; custom lists are unchanged.
 - Moving or ticking an item no longer counts as a purchase. "Got it" records the
   purchase and keeps the selected store title and pack size on the stock entry.
-- Recipes can show nutrition per serving and batch totals. Values stay optional, with
-  a note for estimates.
-- The stylesheet version was bumped so new list and nutrition styles load without
-  stale browser caching.
+- Recipes calculate batch totals and per-serving nutrition from saved ingredient profiles. Load the free USDA data once, look up a saved barcode in Open Food Facts, or enter a product label. Missing nutrients stay blank and are listed.
+- Nutrition can use the amount actually eaten without changing the recipe, stock or shopping quantity. If that amount is unknown, the estimate stays incomplete.
+- The stylesheet and script versions were bumped so the new list and nutrition controls load without stale browser caching.
 
 ## 2026-10-24
 

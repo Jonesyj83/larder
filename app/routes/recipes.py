@@ -3,10 +3,11 @@ import math
 import sqlite3
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Query
 from pydantic import BaseModel, Field
 
 from .. import stock as st
+from ..nutrition import calculate
 from ..auth import current_user
 from ..db import begin, get_db, row, rows
 from .shopping import add_item, listed_amount
@@ -67,6 +68,7 @@ def check(db, recipe_id, servings=None):
     missing = 0
     remaining = {}
     for i in ings:
+        i['nutrition_amount_unknown'] = bool(i['nutrition_amount_unknown'])
         p = st.get_product(db, i["product_id"])
         i["amount_scaled"] = i["amount"] * scale
         i["unit"] = i["unit"] or i["stock_unit"]
@@ -87,9 +89,15 @@ def check(db, recipe_id, servings=None):
             i["enough"] = i["missing"] <= 1e-9
         if not i["enough"]:
             missing += 1
+    automatic, batch, status = calculate(db, ings, r['servings'])
+    r['nutrition_manual'] = json.loads(r['nutrition']) if r['nutrition'] else None
+    r['nutrition_status'] = status
+    r['nutrition_status']['mode'] = 'manual' if r['nutrition_manual'] else 'automatic'
     r['nutrition'] = json.loads(r['nutrition']) if r['nutrition'] else None
     r['nutrition_batch'] = {key: value * r['servings'] for key, value in r['nutrition'].items()
                             if key != 'serving_note' and value is not None} if r['nutrition'] else None
+    if not r['nutrition_manual']:
+        r['nutrition'], r['nutrition_batch'] = automatic, batch
     r["servings_wanted"] = servings
     r["ingredients"] = ings
     r["missing_count"] = missing
@@ -117,6 +125,99 @@ def what_can_i_make(db=Depends(get_db), user=Depends(current_user)):
     out = list_recipes(db, user)
     out.sort(key=lambda r: (not r["can_make"], r["missing_count"], r["name"].lower()))
     return out
+
+
+@router.post('/nutrition/import')
+def import_foods(file: UploadFile = File(...), db=Depends(get_db), user=Depends(current_user)):
+    import zipfile
+    from ..nutrition import import_usda
+    try:
+        count = import_usda(db, file.file)
+        db.commit()
+    except (ValueError, KeyError, zipfile.BadZipFile, UnicodeError, OverflowError) as exc:
+        db.rollback()
+        raise HTTPException(400, 'Invalid USDA CSV archive: ' + str(exc))
+    return {'imported': count}
+
+
+@router.post('/nutrition/import-official')
+def import_official_foods(db=Depends(get_db), user=Depends(current_user)):
+    import zipfile
+    from ..nutrition import import_official_usda
+    try:
+        count = import_official_usda(db)
+        db.commit()
+    except (OSError, ValueError, KeyError, zipfile.BadZipFile, UnicodeError, OverflowError) as exc:
+        db.rollback()
+        raise HTTPException(503, 'Could not load the free USDA food data: ' + str(exc))
+    return {'imported': count}
+
+
+@router.get('/nutrition/foods')
+def search_foods(q: str = Query(default='', max_length=200), db=Depends(get_db), user=Depends(current_user)):
+    return rows(db.execute('SELECT fdc_id,description,source FROM nutrient_foods '
+                           'WHERE instr(lower(description),lower(?)) > 0 ORDER BY description LIMIT 40', (q.strip(),)))
+
+
+class ProductNutritionIn(BaseModel):
+    values: NutritionIn
+    basis_amount: float = Field(default=100, gt=0, le=1_000_000_000, allow_inf_nan=False)
+    basis_unit: str = Field(min_length=1, max_length=64)
+    source: str = Field(min_length=1, max_length=500)
+
+
+@router.get('/nutrition/products/{product_id}')
+def get_profile(product_id: int, db=Depends(get_db), user=Depends(current_user)):
+    profile = row(db.execute('SELECT * FROM product_nutrition WHERE product_id=?', (product_id,)))
+    if profile:
+        profile['values'] = json.loads(profile.pop('nutrients'))
+    return profile
+
+
+@router.put('/nutrition/products/{product_id}')
+def set_profile(product_id: int, data: ProductNutritionIn, db=Depends(get_db), user=Depends(current_user)):
+    if not db.execute('SELECT 1 FROM products WHERE id=?', (product_id,)).fetchone():
+        raise HTTPException(404, 'Product not found')
+    if not db.execute('SELECT 1 FROM units WHERE name=?', (data.basis_unit,)).fetchone():
+        raise HTTPException(400, 'Choose a nutrition unit from the unit list')
+    if not data.source.strip():
+        raise HTTPException(400, 'Enter the label source')
+    values = data.values.model_dump(exclude={'serving_note'})
+    db.execute("INSERT INTO product_nutrition(product_id,basis_amount,basis_unit,source,nutrients,updated_at) VALUES(?,?,?,?,?,strftime('%Y-%m-%dT%H:%M:%fZ','now')) "
+               'ON CONFLICT(product_id) DO UPDATE SET basis_amount=excluded.basis_amount, '
+               'basis_unit=excluded.basis_unit, source=excluded.source,nutrients=excluded.nutrients,updated_at=excluded.updated_at',
+               (product_id, data.basis_amount, data.basis_unit, data.source.strip(), json.dumps(values)))
+    db.commit()
+    return get_profile(product_id, db, user)
+
+
+@router.put('/nutrition/products/{product_id}/off')
+def import_barcode_profile(product_id: int, db=Depends(get_db), user=Depends(current_user)):
+    import re
+    from ..nutrition import fetch_off_profile
+    if not db.execute('SELECT 1 FROM products WHERE id=?', (product_id,)).fetchone():
+        raise HTTPException(404, 'Product not found')
+    codes = [r[0] for r in db.execute('SELECT code FROM barcodes WHERE product_id=?', (product_id,))]
+    if len(codes) != 1:
+        raise HTTPException(400, 'Open Food Facts requires exactly one saved barcode; this product has ' + str(len(codes)))
+    if not re.fullmatch(r'[0-9]{4,24}', codes[0]):
+        raise HTTPException(400, 'The saved barcode must contain 4–24 digits for Open Food Facts')
+    try:
+        profile = fetch_off_profile(codes[0])
+    except (OSError, TimeoutError) as exc:
+        raise HTTPException(503, 'Could not fetch Open Food Facts data; try again later') from exc
+    except (ValueError, UnicodeError) as exc:
+        raise HTTPException(400, str(exc)) from exc
+    return set_profile(product_id, ProductNutritionIn(**profile), db, user)
+
+
+@router.put('/nutrition/products/{product_id}/usda/{fdc_id}')
+def select_food(product_id: int, fdc_id: int, db=Depends(get_db), user=Depends(current_user)):
+    food = row(db.execute('SELECT * FROM nutrient_foods WHERE fdc_id=?', (fdc_id,)))
+    if not food:
+        raise HTTPException(404, 'USDA food not found')
+    return set_profile(product_id, ProductNutritionIn(values=json.loads(food['nutrients']), basis_unit='g',
+                       source=f"{food['source']}: {food['description']} (FDC {fdc_id})"), db, user)
 
 
 @router.get("/{recipe_id}")

@@ -1,6 +1,7 @@
 import sqlite3
 import asyncio
 import unittest
+from unittest.mock import patch
 
 from fastapi import FastAPI
 from httpx import AsyncClient, ASGITransport
@@ -57,6 +58,28 @@ class RetailerStockIdentity(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(entry['product_id'], pid)
         self.assertEqual(self.db.execute('SELECT name FROM products WHERE id=?', (pid,)).fetchone()[0], 'sausages')
         self.assertEqual((await self.client.post(f"/api/shopping/{item['id']}/bought?list_id={moved['list_id']}", json={})).status_code, 404)
+
+    async def test_generic_order_requires_match_before_retailer_title(self):
+        pid = product(self.db, 'Household rice', 'g')
+        self.db.execute("INSERT INTO store_settings(store,enabled) VALUES('coles',1)")
+        self.db.commit()
+        with patch.object(shopping, '_match_in_background'):
+            item = (await self.client.post('/api/shopping', json={'product_id':pid, 'name':'Household rice'})).json()
+        self.assertEqual(item['label'], 'Household rice')
+        response = await self.client.post(f"/api/shopping/{item['id']}/move", json={'store':'coles'})
+        self.assertEqual(response.status_code, 400)
+        linked = await self.client.post(f'/api/pricing/products/{pid}/link', json={
+            'store':'coles', 'store_item_id':'42', 'store_name':'Coles Long Grain Rice', 'size':'1kg'})
+        self.assertEqual(linked.status_code, 200, linked.text)
+        order = (await self.client.get('/api/shopping')).json()
+        self.assertEqual(next(i for i in order if i['id'] == item['id'])['label'], 'Household rice')
+        moved = (await self.client.post(f"/api/shopping/{item['id']}/move", json={'store':'coles'})).json()
+        self.assertEqual(moved['label'], 'Coles Long Grain Rice 1kg')
+        response = await self.client.post(f"/api/shopping/{item['id']}/bought?list_id={moved['list_id']}", json={})
+        self.assertEqual(response.status_code, 200, response.text)
+        stock = (await self.client.get('/api/stock')).json()[0]
+        self.assertEqual(stock['name'], moved['label'])
+        self.assertEqual(stock['product_id'], pid)
 
     async def test_ordinary_stock_keeps_product_name(self):
         from app import stock as st

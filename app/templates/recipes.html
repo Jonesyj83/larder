@@ -98,7 +98,13 @@
 
       <section class="card nutrition-panel" aria-label="Nutrition per serving">
         <b>Nutrition per serving</b>
-        <p class="small muted" x-show="!current.nutrition">Nutrition not entered</p>
+        <p class="small muted" x-show="current.nutrition_status?.mode === 'manual'">Manual recipe values. Ingredient estimate is available after clearing these values.</p>
+        <div x-show="current.nutrition_status?.mode === 'automatic'">
+          <p class="small" x-text="current.nutrition_status?.complete ? 'Estimated from ingredient profiles' : 'Incomplete estimate — see what is missing below'"></p>
+          <p class="small muted" x-text="(current.nutrition_status?.sources || []).join('; ')"></p>
+          <template x-for="problem in current.nutrition_status?.unresolved || []"><p class="small warn" x-text="problem"></p></template>
+        </div>
+        <p class="small muted" x-show="!current.nutrition">No usable total yet. Resolve the missing ingredient data above.</p>
         <template x-if="current.nutrition">
           <div>
             <p class="small muted" x-show="current.nutrition.serving_note" x-text="current.nutrition.serving_note"></p>
@@ -117,6 +123,45 @@
             </details>
           </div>
         </template>
+        <details class="space-top">
+          <summary>Ingredient nutrient profiles</summary>
+          <p class="small muted">Choose the correct food and preparation (raw or cooked). Profiles are reused in every recipe using that product. Save new ingredients before setting their profiles.</p>
+          <label class="field">Product<select x-model="profileProduct" @change="loadProfile()">
+            <option value="">Choose ingredient</option>
+            <template x-for="p in products" :key="p.id"><option :value="p.id" x-text="p.name"></option></template>
+          </select></label>
+          <div x-show="profile">
+            <button type="button" @click="importBarcodeProfile()" :disabled="nutritionBusy">Load Open Food Facts by saved barcode</button>
+            <p class="small muted">Requires exactly one saved barcode. Imports only that product’s per-100g or per-100ml values.</p>
+            <p class="small muted" x-text="profile?.source || ''"></p>
+            <p class="small muted" x-text="profile?.updated_at ? 'Profile saved: ' + profile.updated_at : 'Profile date unknown'"></p>
+            <label class="field">Find a USDA food<input x-model="foodQuery" placeholder="e.g. Rice, raw"></label>
+            <button type="button" @click="searchFoods()" :disabled="nutritionBusy">Search local data</button>
+            <template x-for="food in foods" :key="food.fdc_id">
+              <p class="small"><button type="button" @click="selectFood(food)" :disabled="nutritionBusy" x-text="food.description + ' — ' + food.source"></button></p>
+            </template>
+            <p class="small muted">Or enter the package label once. Leave unknown nutrients blank. Changing a profile affects all recipes using this product.</p>
+            <template x-if="profile"><div>
+              <div class="grid2">
+                <label class="field">Label basis amount<input type="number" min="0.000001" step="any" x-model="profile.basis_amount"></label>
+                <label class="field">Basis unit<select x-model="profile.basis_unit"><template x-for="u in units" :key="u.id"><option :value="u.name" x-text="u.name"></option></template></select></label>
+              </div>
+              <div class="nutrition-editor"><template x-for="field in nutritionFields" :key="field.key">
+                <label class="field"><span x-text="field.label + ' (' + field.unit + ')'"></span><input type="number" min="0" step="any" x-model="profile.values[field.key]"></label>
+              </template></div>
+              <label class="field">Label source / product title<input x-model="profile.source" maxlength="500"></label>
+              <button type="button" @click="saveProfile()" :disabled="nutritionBusy">Save product profile</button>
+            </div></template>
+          </div>
+          <details class="space-top"><summary>Free food data</summary>
+            <p class="small muted">Load USDA Foundation Foods and SR Legacy once. Free, no account or key.</p>
+            <button type="button" @click="loadUsdaData()" :disabled="nutritionBusy">Load USDA data</button>
+            <details class="space-top"><summary>Import downloaded ZIPs instead</summary>
+              <p class="small muted">Use the Foundation Foods and SR Legacy CSV ZIP files from <a href="https://fdc.nal.usda.gov/download-datasets/" target="_blank" rel="noopener">USDA FoodData Central</a>. Do not use Branded Foods or the full download.</p>
+              <label class="field">Import USDA CSV ZIP<input type="file" accept=".zip" @change="importFoods($event)" :disabled="nutritionBusy"></label>
+            </details>
+          </details>
+        </details>
         <p class="small muted" x-show="current.nutrition_note" x-text="current.nutrition_note"></p>
       </section>
 
@@ -194,13 +239,23 @@
             </select></label>
             <button type="button" class="small danger" @click="form.ingredients.splice(idx, 1)" aria-label="Remove ingredient">Remove</button>
             <p class="warn small ingredient-note" x-show="i.unit && !i.unit_id" x-text="'Proposed unit: ' + i.unit + '. Choose a valid unit.'"></p>
+            <details class="ingredient-note">
+              <summary>Nutrition amount override</summary>
+              <p class="small muted">Use this only when the amount eaten differs from the recipe amount, such as absorbed oil or drained food. Stock and shopping still use the recipe amount.</p>
+              <label><input type="checkbox" x-model="i.nutrition_amount_unknown"> Consumed amount unknown — mark nutrition incomplete</label>
+              <div class="row">
+                <label class="field">Amount counted for nutrition<input type="number" min="0" max="1000000000" step="any" x-model.number="i.nutrition_amount" :disabled="i.nutrition_amount_unknown" placeholder="Full recipe amount"></label>
+                <label class="field">Unit<select x-model="i.nutrition_unit_id" :disabled="i.nutrition_amount_unknown || i.nutrition_amount == null || i.nutrition_amount === ''"><option value="">Recipe unit</option><template x-for="u in units" :key="u.id"><option :value="u.id" x-text="u.name"></option></template></select></label>
+              </div>
+            </details>
             <label class="field ingredient-note">Ingredient note (optional)<input x-model="i.note"></label>
           </div>
         </template>
-        <button type="button" class="small" @click="form.ingredients.push({product_id: '', name: '', amount: 1, unit_id: '', note: ''})">+ ingredient</button>
+        <button type="button" class="small" @click="form.ingredients.push({product_id: '', name: '', amount: 1, unit_id: '', note: '', nutrition_amount: '', nutrition_unit_id: '', nutrition_amount_unknown: false})">+ ingredient</button>
         <p class="muted small">New ingredients are saved to the catalogue only when you save. This adds no stock. If a name already exists, choose that catalogue product above. Units and names can be edited in Products.</p>
         <details>
-          <summary>Nutrition per serving (optional)</summary>
+          <summary>Nutrition per serving (optional correction)</summary>
+          <p class="small muted">Calculated automatically from saved ingredient profiles. Enter manual values here to override the estimate; clear all fields to use automatic calculation.</p>
           <div class="nutrition-editor">
             <template x-for="field in nutritionFields" :key="field.key">
               <label class="field"><span x-text="field.label + ' (' + field.unit + ')'"></span><input type="number" min="0" max="1000000000" step="any" x-model="form.nutrition[field.key]"></label>
@@ -241,11 +296,86 @@ function recipesPage() {
       {key: 'fibre_g', label: 'Fibre', unit: 'g'},
       {key: 'sodium_mg', label: 'Sodium', unit: 'mg'},
     ],
+    profileProduct: '', profile: null, foodQuery: '', foods: [], nutritionBusy: false,
     current: null, servings: null, form: null, busy: false,
     slots: ['breakfast', 'lunch', 'dinner', 'snack', 'dessert'],
     planOpen: false, plan: { day: today(), slot: 'dinner', servings: null },
     cookOpen: false, cook: { leftover: '', location_id: '' },
 
+    async loadProfile() {
+      this.profile = null; this.foods = [];
+      if (!this.profileProduct) return;
+      const id = Number(this.profileProduct);
+      try {
+        const saved = await api('/api/recipes/nutrition/products/' + id);
+        if (Number(this.profileProduct) !== id) return;
+        this.profile = saved || {product_id:id, basis_amount:100, basis_unit:'g', source:'', values:{}};
+        this.profile.values = Object.fromEntries(this.nutritionFields.map(f => [f.key, this.profile.values[f.key] ?? '']));
+      } catch (e) { oops(e); }
+    },
+    async saveProfile() {
+      if (!this.profile || this.nutritionBusy) return;
+      this.nutritionBusy = true;
+      try {
+        const p = this.profile;
+        await api('/api/recipes/nutrition/products/' + p.product_id, {method:'PUT', body:{
+          basis_amount:Number(p.basis_amount), basis_unit:p.basis_unit, source:p.source,
+          values:Object.fromEntries(this.nutritionFields.map(f => [f.key,
+            p.values[f.key] === '' || p.values[f.key] == null ? null : Number(p.values[f.key])]))}});
+        await this.loadProfile();
+        toast('Product profile saved');
+        if (this.current) await this.open(this.current.id);
+        await this.load();
+      } catch (e) { oops(e); }
+      this.nutritionBusy = false;
+    },
+    async searchFoods() {
+      try { this.foods = await api('/api/recipes/nutrition/foods?q=' + encodeURIComponent(this.foodQuery));
+        if (!this.foods.length) toast('No local matches. Import USDA data below or enter the label.');
+      } catch (e) { oops(e); }
+    },
+    async importBarcodeProfile() {
+      if (!this.profile || this.nutritionBusy) return;
+      this.nutritionBusy = true;
+      try {
+        await api('/api/recipes/nutrition/products/' + this.profile.product_id + '/off', {method:'PUT'});
+        await this.loadProfile();
+        if (this.current) await this.open(this.current.id);
+        await this.load();
+      } catch (e) { oops(e); }
+      this.nutritionBusy = false;
+    },
+    async selectFood(food) {
+      if (!this.profile || this.nutritionBusy) return;
+      this.nutritionBusy = true;
+      try {
+        await api('/api/recipes/nutrition/products/' + this.profile.product_id + '/usda/' + food.fdc_id, {method:'PUT'});
+        await this.loadProfile();
+        if (this.current) await this.open(this.current.id);
+        await this.load();
+      } catch (e) { oops(e); }
+      this.nutritionBusy = false;
+    },
+    async loadUsdaData() {
+      if (this.nutritionBusy) return;
+      this.nutritionBusy = true;
+      try {
+        const result = await api('/api/recipes/nutrition/import-official', {method:'POST'});
+        toast('Loaded ' + result.imported + ' foods');
+      } catch (e) { oops(e); }
+      this.nutritionBusy = false;
+    },
+    async importFoods(event) {
+      const file = event.target.files[0];
+      if (!file || this.nutritionBusy) return;
+      this.nutritionBusy = true;
+      try {
+        const data = new FormData(); data.append('file', file);
+        const result = await api('/api/recipes/nutrition/import', {method:'POST', body:data});
+        toast('Imported ' + result.imported + ' foods');
+      } catch (e) { oops(e); }
+      this.nutritionBusy = false; event.target.value = '';
+    },
     async init() {
       [this.products, this.units, this.locations] = await Promise.all([api('/api/products'), api('/api/units'), api('/api/locations')]);
       await this.load();
@@ -288,14 +418,16 @@ function recipesPage() {
     },
     edit(r) {
       if (!r) {
-        this.form = { request_id: saveRequestId(), id: null, name: '', servings: 2, instructions: '', ingredients: [{ product_id: '', name: '', amount: 1, unit_id: '', note: '' }] };
+        this.form = { request_id: saveRequestId(), id: null, name: '', servings: 2, instructions: '', ingredients: [{ product_id: '', name: '', amount: 1, unit_id: '', note: '', nutrition_amount: '', nutrition_unit_id: '', nutrition_amount_unknown: false }] };
       } else {
         this.form = { request_id: saveRequestId(), id: r.id, name: r.name, servings: r.servings, instructions: r.instructions,
-          ingredients: r.ingredients.map(i => ({ product_id: i.product_id, amount: i.amount, unit_id: i.unit_id || i.stock_unit_id, note: i.note })) };
+          ingredients: r.ingredients.map(i => ({ product_id: i.product_id, amount: i.amount, unit_id: i.unit_id || i.stock_unit_id, note: i.note,
+            nutrition_amount: i.nutrition_amount ?? '', nutrition_unit_id: i.nutrition_unit_id ?? '',
+            nutrition_amount_unknown: !!i.nutrition_amount_unknown })) };
       }
       this.form.nutrition_note = r?.nutrition_note || '';
-      this.form.nutrition = Object.fromEntries(this.nutritionFields.map(field => [field.key, r?.nutrition?.[field.key] ?? '']));
-      this.form.nutrition.serving_note = r?.nutrition?.serving_note || '';
+      this.form.nutrition = Object.fromEntries(this.nutritionFields.map(field => [field.key, (r?.nutrition_status?.mode === 'automatic' ? null : r?.nutrition)?.[field.key] ?? '']));
+      this.form.nutrition.serving_note = (r?.nutrition_status?.mode === 'automatic' ? null : r?.nutrition)?.serving_note || '';
     },
     async save() {
       if (this.busy) return;
