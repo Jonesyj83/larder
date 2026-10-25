@@ -4,6 +4,7 @@ What's changed, newest first. Not bothering with version numbers yet, just dates
 
 ## 2026-10-25
 
+- Specials now has compact store categories, an Alcohol filter and an All deals view. The default Everyday deals view keeps alcohol separate.
 - Store search now ranks full word and pack-count matches ahead of partial results.
   Woolworths beef pie searches no longer put apple pies near the top.
 - Price-history chart uses distinct retailer colours and line/point styles, including when histories overlap.
