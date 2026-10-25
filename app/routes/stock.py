@@ -62,7 +62,7 @@ class EntryEdit(DatedInput):
 def overview(location_id: Optional[int] = None, db=Depends(get_db), user=Depends(current_user)):
     """One row per product that has something in stock."""
     sql = """
-        SELECT p.id AS product_id, p.name, p.picture, p.shelf_life_kind, p.min_stock,
+        SELECT p.id AS product_id, GROUP_CONCAT(DISTINCT COALESCE(s.display_name, p.name)) AS name, p.name AS product_name, p.picture, p.shelf_life_kind, p.min_stock,
                u.name AS unit, u.name_plural AS unit_plural, p.unit_id,
                SUM(s.amount) AS amount, MIN(s.expires_on) AS next_expiry,
                GROUP_CONCAT(DISTINCT l.name) AS locations

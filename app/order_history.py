@@ -21,19 +21,26 @@ def typical(entries, fields=("amount", "unit_id")):
     return next(e for e in entries if tuple(e[f] for f in fields) == key)
 
 
-def record(db, item, store=None):
+def snapshot(db, product_id, store):
+    link = db.execute("SELECT * FROM product_store_links WHERE product_id=? AND store=?",
+                      (product_id, store)).fetchone()
+    if not link:
+        return None
+    from .pricing import _CATALOGUE_TABLES
+    table, key = _CATALOGUE_TABLES[store]
+    candidate = db.execute(f"SELECT brand FROM {table} WHERE {key}=?", (link['store_item_id'],)).fetchone()
+    result = {field: link[field] for field in ('store', 'size', 'store_item_id', 'store_name', 'is_substitute', 'needs_review')}
+    result['store_brand'] = candidate['brand'] if candidate else ''
+    return result
+
+
+def record(db, item, store=None, selected=None):
     if not item["product_id"]:
         return
     try:
         db.execute("SAVEPOINT order_history_insert")
-        link = db.execute("SELECT size,store_item_id,store_name,is_substitute FROM product_store_links WHERE product_id=? AND store=?",
-                          (item["product_id"], store)).fetchone() if store else None
-        brand = ''
-        if link:
-            from .pricing import _CATALOGUE_TABLES
-            table, key = _CATALOGUE_TABLES[store]
-            candidate = db.execute(f"SELECT brand FROM {table} WHERE {key}=?", (link['store_item_id'],)).fetchone()
-            brand = candidate['brand'] if candidate else ''
+        link = selected if selected is not None else snapshot(db, item['product_id'], store) if store else None
+        brand = link.get('store_brand', '') if link else ''
         db.execute("""INSERT INTO order_history(product_id,amount,unit_id,store,size,store_item_id,store_name,store_brand,is_substitute)
             VALUES(?,?,?,?,?,?,?,?,?)""", (item["product_id"], item["amount"], item["unit_id"],
                                    store, link["size"] if link else "",

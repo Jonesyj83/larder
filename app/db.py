@@ -297,6 +297,8 @@ CREATE TABLE IF NOT EXISTS barcodes (
 
 CREATE TABLE IF NOT EXISTS stock (
     id INTEGER PRIMARY KEY,
+    display_name TEXT,
+    store_snapshot TEXT,
     product_id INTEGER NOT NULL REFERENCES products(id) ON DELETE CASCADE,
     location_id INTEGER REFERENCES locations(id) ON DELETE SET NULL,
     amount REAL NOT NULL,
@@ -330,6 +332,7 @@ CREATE TABLE IF NOT EXISTS stock_log (
 
 CREATE TABLE IF NOT EXISTS shopping_lists (
     id INTEGER PRIMARY KEY,
+    store TEXT,
     kind TEXT NOT NULL DEFAULT 'plain',
     name TEXT NOT NULL,
     created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
@@ -338,6 +341,8 @@ CREATE TABLE IF NOT EXISTS shopping_lists (
 
 CREATE TABLE IF NOT EXISTS shopping_list (
     id INTEGER PRIMARY KEY,
+    display_name TEXT,
+    store_snapshot TEXT,
     list_id INTEGER NOT NULL REFERENCES shopping_lists(id) ON DELETE CASCADE,
     product_id INTEGER REFERENCES products(id) ON DELETE CASCADE,
     name TEXT NOT NULL DEFAULT '',
@@ -378,6 +383,8 @@ CREATE TABLE IF NOT EXISTS shopping_sources (
 
 CREATE TABLE IF NOT EXISTS recipes (
     id INTEGER PRIMARY KEY,
+    nutrition_note TEXT NOT NULL DEFAULT '',
+    nutrition TEXT CHECK (nutrition IS NULL OR json_valid(nutrition)),
     name TEXT NOT NULL,
     servings REAL NOT NULL DEFAULT 2,
     instructions TEXT NOT NULL DEFAULT '',
@@ -517,6 +524,22 @@ def connect():
     return conn
 
 
+STORE_LIST_NAMES = {'aldi': 'Aldi', 'coles': 'Coles', 'iga': 'IGA', 'woolworths': 'Woolworths'}
+
+
+def ensure_store_lists(conn):
+    for store, name in STORE_LIST_NAMES.items():
+        if conn.execute("SELECT 1 FROM shopping_lists WHERE store=?", (store,)).fetchone():
+            continue
+        aliases = (name, 'Woolies' if store == 'woolworths' else name)
+        existing = conn.execute("""SELECT id FROM shopping_lists WHERE kind='plain' AND store IS NULL
+            AND (name=? COLLATE NOCASE OR name=? COLLATE NOCASE) ORDER BY id LIMIT 1""", aliases).fetchone()
+        if existing:
+            conn.execute("UPDATE shopping_lists SET store=?, name=? WHERE id=?", (store, name, existing['id']))
+        else:
+            conn.execute("INSERT INTO shopping_lists(name,store) VALUES(?,?)", (name, store))
+
+
 def init_db():
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
@@ -525,10 +548,6 @@ def init_db():
     # all of it under one write lock: two workers starting at once shouldn't both
     # try to add the same column or seed the same rows
     conn.executescript("BEGIN IMMEDIATE;\n" + SCHEMA)
-    if not conn.execute("SELECT 1 FROM schema_migrations WHERE name='order_history_backfill'").fetchone():
-        conn.execute("""INSERT INTO order_history(product_id,amount,unit_id)
-            SELECT product_id,amount,unit_id FROM shopping_list WHERE done=1 AND product_id IS NOT NULL""")
-        conn.execute("INSERT INTO schema_migrations(name) VALUES('order_history_backfill')")
     # Retain the selling unit separately from comparative unit prices.
     for table in ('store_price_checks', 'coles_catalogue', 'coles_catalogue_history',
                   'woolworths_catalogue', 'woolworths_catalogue_history',
@@ -572,6 +591,11 @@ def init_db():
         conn.execute("ALTER TABLE product_store_links ADD COLUMN size TEXT NOT NULL DEFAULT ''")
     if "list_id" not in {r["name"] for r in conn.execute("PRAGMA table_info(shopping_list)")}:
         conn.execute("ALTER TABLE shopping_list ADD COLUMN list_id INTEGER REFERENCES shopping_lists(id) ON DELETE CASCADE")
+    for table in ('stock', 'shopping_list'):
+        if "store_snapshot" not in {r["name"] for r in conn.execute(f"PRAGMA table_info({table})")}:
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN store_snapshot TEXT")
+        if "display_name" not in {r["name"] for r in conn.execute(f"PRAGMA table_info({table})")}:
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN display_name TEXT")
     needs_backfill = conn.execute("SELECT 1 FROM shopping_list WHERE list_id IS NULL").fetchone()
     if needs_backfill or not conn.execute("SELECT 1 FROM shopping_lists").fetchone():
         default = conn.execute("SELECT id FROM shopping_lists WHERE name='Shopping' ORDER BY id LIMIT 1").fetchone()
@@ -582,8 +606,17 @@ def init_db():
         conn.execute("ALTER TABLE shopping_lists ADD COLUMN kind TEXT NOT NULL DEFAULT 'plain'")
     if not conn.execute("SELECT 1 FROM shopping_lists WHERE kind='order'").fetchone():
         chosen = conn.execute("""SELECT l.id FROM shopping_lists l LEFT JOIN shopping_list i ON i.list_id=l.id
-            GROUP BY l.id ORDER BY COUNT(i.id) DESC, l.id LIMIT 1""").fetchone()
-        conn.execute("UPDATE shopping_lists SET kind='order' WHERE id=?", (chosen['id'],))
+            WHERE lower(trim(l.name)) NOT IN ('aldi','coles','iga','woolworths','woolies')
+            GROUP BY l.id ORDER BY CASE WHEN lower(trim(l.name)) IN ('order','shopping') THEN 0 ELSE 1 END,
+            COUNT(i.id) DESC, l.id LIMIT 1""").fetchone()
+        if chosen:
+            conn.execute("UPDATE shopping_lists SET kind='order' WHERE id=?", (chosen['id'],))
+        else:
+            conn.execute("INSERT INTO shopping_lists(name,kind) VALUES('Order','order')")
+    if "store" not in {r["name"] for r in conn.execute("PRAGMA table_info(shopping_lists)")}:
+        conn.execute("ALTER TABLE shopping_lists ADD COLUMN store TEXT")
+    conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS shopping_lists_store ON shopping_lists(store) WHERE store IS NOT NULL")
+    ensure_store_lists(conn)
     conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS shopping_lists_single_order ON shopping_lists(kind) WHERE kind='order'")
     if conn.execute("SELECT 1 FROM shopping_list WHERE list_id IS NULL").fetchone():
         raise RuntimeError("Shopping list backfill incomplete")
@@ -630,6 +663,10 @@ def init_db():
             conn.execute(f"ALTER TABLE users ADD COLUMN {name} TEXT NOT NULL DEFAULT '{default}'")
     if "show_prices" not in columns:
         conn.execute("ALTER TABLE users ADD COLUMN show_prices INTEGER NOT NULL DEFAULT 0")
+    if "nutrition_note" not in {r["name"] for r in conn.execute("PRAGMA table_info(recipes)")}:
+        conn.execute("ALTER TABLE recipes ADD COLUMN nutrition_note TEXT NOT NULL DEFAULT ''")
+    if "nutrition" not in {r["name"] for r in conn.execute("PRAGMA table_info(recipes)")}:
+        conn.execute("ALTER TABLE recipes ADD COLUMN nutrition TEXT CHECK (nutrition IS NULL OR json_valid(nutrition))")
     if "rating" not in {r["name"] for r in conn.execute("PRAGMA table_info(recipes)")}:
         conn.execute("ALTER TABLE recipes ADD COLUMN rating INTEGER NOT NULL DEFAULT 0")
     if "batch_id" not in {r["name"] for r in conn.execute("PRAGMA table_info(meal_plan)")}:

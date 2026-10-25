@@ -8,8 +8,8 @@
         <template x-for="list in lists" :key="list.id"><option :value="list.id" x-text="list.name + ' (' + list.item_count + ')'"></option></template>
       </select></label>
       <button class="btn-ghost" @click="newList()">New list</button>
-      <button class="btn-ghost" @click="renameList()" :disabled="!list_id">Rename</button>
-      <button class="btn-ghost danger" @click="deleteList()" :disabled="lists.length < 2">Delete list</button>
+      <button class="btn-ghost" @click="renameList()" :disabled="!list_id || !!selectedList()?.store">Rename</button>
+      <button class="btn-ghost danger" @click="deleteList()" :disabled="lists.length < 2 || !!selectedList()?.store">Delete list</button>
     </div>
   </div>
 
@@ -57,6 +57,7 @@ function shoppingPage() {
       try { this.list_id = Number(localStorage.getItem('shopping-list')) || null; } catch (e) {}
       await this.load();
     },
+    selectedList() { return this.lists.find(l => l.id === this.list_id); },
     scoped(path = '') { return '/api/shopping' + path + '?list_id=' + this.list_id; },
     async selectList() {
       try { localStorage.setItem('shopping-list', this.list_id); } catch (e) {}

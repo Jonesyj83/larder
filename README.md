@@ -137,12 +137,13 @@ instead. You can also pick zxing yourself for QR codes and Data Matrix.
   later dates in green.
 - **Stock** - purchase adds stock, consume takes it away (oldest date first). Ticking
   "spoiled" logs it as thrown out instead of eaten.
-- **Shopping list** - add products or just free text. "Got it" adds it to stock and removes it
-  from the list. The checkbox just ticks it off. Products with a minimum amount set
-  can be added automatically when they run low.
+- **Shopping** - The Order list compares prices; matched retailer items go straight to
+  one of the Aldi, Coles, IGA or Woolworths lists. Custom lists are still available.
+  "Got it" adds a linked item to stock; the checkbox just ticks it off.
 - **Recipes** - ingredients and amounts. Each recipe shows what you have and what's
   short, scaled to however many servings you want. "Put missing on shopping list" does
-  what it says, and "Cooked it" takes the ingredients out of stock.
+  what it says, and "Cooked it" takes the ingredients out of stock. Optional nutrition
+  values can be shown per serving, with batch totals and a note for estimates.
 - **Meal plan** - a week at a time, breakfast / lunch / dinner / snack / dessert. Everyone
   has a portion size (small, regular, large) in Settings. Pick who's eating and the
   servings get worked out from that (small = half, large = one and a half). "What we need"

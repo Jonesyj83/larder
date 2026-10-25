@@ -132,17 +132,8 @@
               <div x-show="!i.moveStore">
                 <span class="muted small" x-show="!priceLinks(i).length">Match a store product before adding to a shopping list.</span>
                 <template x-for="link in priceLinks(i)" :key="link.store">
-                  <button type="button" class="small picker-result" @click="i.moveStore = link.store" x-text="[storeName(link.store), productTitle(link.store_name), offerSize(link), offerPrice(link)].filter(Boolean).join(' · ')"></button>
+                  <button type="button" class="small picker-result" @click="moveItem(i, {store: link.store})" x-text="[storeName(link.store), productTitle(link.store_name), offerSize(link), offerPrice(link)].filter(Boolean).join(' · ')"></button>
                 </template>
-              </div>
-              <div x-show="i.moveStore">
-              <template x-for="list in lists.filter(l => l.kind === 'plain')" :key="list.id">
-                <button class="small picker-result" @click="moveItem(i, {list_id: list.id})" x-text="list.name"></button>
-              </template>
-              <form @submit.prevent="moveItem(i, {name: i.newListName})">
-                <input aria-label="New shopping list name" placeholder="New list name" x-model="i.newListName" maxlength="200" required>
-                <button class="small">Create &amp; move</button>
-              </form>
               </div>
             </div>
           </div>
@@ -234,8 +225,6 @@ function shoppingPage() {
       i.moveOpen = true;
     },
     async moveItem(i, body) {
-      if (!i.moveStore) return;
-      body = {...body, store: i.moveStore};
       try {
         await api(this.scoped('/' + i.id + '/move'), {method: 'POST', body});
         await this.load();

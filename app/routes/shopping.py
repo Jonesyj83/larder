@@ -1,3 +1,4 @@
+import json
 import logging
 from typing import Optional
 
@@ -58,7 +59,7 @@ class BoughtIn(DatedInput):
 
 
 ITEM_SQL = """
-SELECT i.*, COALESCE(p.name, i.name) AS label, u.name AS unit, p.picture,
+SELECT i.*, COALESCE(i.display_name, p.name, i.name) AS label, u.name AS unit, p.picture,
        p.unit_id AS stock_unit_id, p.purchase_unit_id
 FROM shopping_list i
 LEFT JOIN products p ON p.id = i.product_id
@@ -66,7 +67,7 @@ LEFT JOIN units u ON u.id = i.unit_id
 """
 
 
-def add_item(db, product_id, amount, unit_id=None, name="", note="", user_id=None, source="manual", source_ref="", source_label="", list_id=None):
+def add_item(db, product_id, amount, unit_id=None, name="", note="", user_id=None, source="manual", source_ref="", source_label="", list_id=None, display_name=None, store_snapshot=None):
     """Adds to the list, or bumps the amount if the product is already on it."""
     list_id = resolve_list(db, list_id)
     if product_id:
@@ -75,7 +76,7 @@ def add_item(db, product_id, amount, unit_id=None, name="", note="", user_id=Non
             raise HTTPException(404, "Product not found")
         unit_id = unit_id or p['purchase_unit_id'] or p['unit_id']
         existing = row(db.execute(
-            "SELECT id FROM shopping_list WHERE product_id = ? AND unit_id = ? AND done = 0 AND list_id = ?", (product_id,unit_id,list_id)))
+            "SELECT id FROM shopping_list WHERE product_id = ? AND unit_id = ? AND done = 0 AND list_id = ? AND display_name IS ? AND store_snapshot IS ?", (product_id,unit_id,list_id,display_name,store_snapshot)))
         if existing:
             db.execute("UPDATE shopping_list SET amount = amount + ? WHERE id = ?", (amount, existing["id"]))
             record_source(db, existing["id"], source, source_ref, source_label, amount, user_id)
@@ -83,8 +84,8 @@ def add_item(db, product_id, amount, unit_id=None, name="", note="", user_id=Non
     elif not name.strip():
         raise HTTPException(400, "Need a product or a name")
     cur = db.execute(
-        "INSERT INTO shopping_list (product_id, name, amount, unit_id, note, added_by, list_id) VALUES (?, ?, ?, ?, ?, ?, ?)",
-        (product_id, name.strip(), amount, unit_id, note, user_id, list_id))
+        "INSERT INTO shopping_list (product_id, name, amount, unit_id, note, added_by, list_id, display_name, store_snapshot) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (product_id, name.strip(), amount, unit_id, note, user_id, list_id, display_name, store_snapshot))
     record_source(db, cur.lastrowid, source, source_ref, source_label, amount, user_id)
     return cur.lastrowid
 
@@ -151,8 +152,9 @@ def create_list(data: ListIn, db=Depends(get_db), user=Depends(current_user)):
 @router.put("/lists/{list_id}")
 def rename_list(list_id: int, data: ListIn, db=Depends(get_db), user=Depends(current_user)):
     resolve_list(db, list_id)
-    if db.execute("SELECT kind FROM shopping_lists WHERE id=?", (list_id,)).fetchone()['kind'] == 'order':
-        raise HTTPException(409, "The Order list cannot be renamed")
+    target = db.execute("SELECT kind,store FROM shopping_lists WHERE id=?", (list_id,)).fetchone()
+    if target['kind'] == 'order' or target['store']:
+        raise HTTPException(409, "Fixed lists cannot be renamed")
     db.execute("UPDATE shopping_lists SET name=? WHERE id=?", (list_name(data), list_id))
     db.commit()
     return row(db.execute("SELECT * FROM shopping_lists WHERE id=?", (list_id,)))
@@ -162,9 +164,10 @@ def rename_list(list_id: int, data: ListIn, db=Depends(get_db), user=Depends(cur
 def delete_list(list_id: int, db=Depends(get_db), user=Depends(current_user)):
     begin(db)
     resolve_list(db, list_id)
-    if db.execute("SELECT kind FROM shopping_lists WHERE id=?", (list_id,)).fetchone()['kind'] == 'order':
-        raise HTTPException(409, "The Order list cannot be deleted")
-    target = db.execute("SELECT id FROM shopping_lists WHERE id!=? AND kind='plain' ORDER BY id LIMIT 1", (list_id,)).fetchone()
+    target = db.execute("SELECT kind,store FROM shopping_lists WHERE id=?", (list_id,)).fetchone()
+    if target['kind'] == 'order' or target['store']:
+        raise HTTPException(409, "Fixed lists cannot be deleted")
+    target = db.execute("SELECT id FROM shopping_lists WHERE id!=? AND kind='plain' AND store IS NULL ORDER BY id LIMIT 1", (list_id,)).fetchone()
     if not target:
         raise HTTPException(409, "Cannot delete the last shopping list")
     db.execute("UPDATE shopping_list SET list_id=? WHERE list_id=?", (target["id"], list_id))
@@ -188,6 +191,11 @@ def move(item_id: int, data: MoveIn, db=Depends(get_db), user=Depends(current_us
         raise HTTPException(404, "Not on the list")
     display_name = item['name']
     note = item['note']
+    selected = item['store_snapshot']
+    if data.store is None and data.list_id is not None:
+        target = db.execute("SELECT store FROM shopping_lists WHERE id=? AND kind='plain'", (data.list_id,)).fetchone()
+        if target and target['store']:
+            data = data.model_copy(update={'store': target['store']})
     if data.store is not None:
         link = db.execute("""SELECT l.*, c.price FROM product_store_links l
             JOIN store_settings s ON s.store=l.store AND s.enabled=1
@@ -196,15 +204,19 @@ def move(item_id: int, data: MoveIn, db=Depends(get_db), user=Depends(current_us
             WHERE l.product_id=? AND l.store=?""", (item['product_id'], data.store)).fetchone()
         if not link:
             raise HTTPException(400, "Choose a matched store")
+        selected = json.dumps(order_history.snapshot(db, item['product_id'], data.store), sort_keys=True)
         display_name = link['store_name']
         if link['size'] and link['size'].casefold() not in display_name.casefold():
-            display_name += ' · ' + link['size']
+            display_name += ' ' + link['size']
         price = 'price not checked yet' if link['price'] is None else f"${link['price']:.2f}"
         context = f"{data.store.title()} · {price}"
         note = context + (' · ' + note if note else '')
-    if (data.list_id is None) == (data.name is None):
+    if data.store is not None:
+        database.ensure_store_lists(db)
+        target_id = db.execute("SELECT id FROM shopping_lists WHERE store=?", (data.store,)).fetchone()["id"]
+    elif (data.list_id is None) == (data.name is None):
         raise HTTPException(400, "Choose a list or a new list name")
-    if data.list_id is not None:
+    elif data.list_id is not None:
         target = db.execute("SELECT id FROM shopping_lists WHERE id=? AND kind='plain'", (data.list_id,)).fetchone()
         if not target:
             raise HTTPException(404, "Shopping list not found")
@@ -216,10 +228,8 @@ def move(item_id: int, data: MoveIn, db=Depends(get_db), user=Depends(current_us
         target = db.execute("SELECT id FROM shopping_lists WHERE kind='plain' AND name=? COLLATE NOCASE ORDER BY id LIMIT 1", (name,)).fetchone()
         target_id = target['id'] if target else db.execute(
             "INSERT INTO shopping_lists(name,created_by) VALUES(?,?)", (name, user['id'])).lastrowid
-    if db.execute("SELECT kind FROM shopping_lists WHERE id=?", (item["list_id"],)).fetchone()["kind"] == "order":
-        order_history.record(db, item, data.store)
-    db.execute("UPDATE shopping_list SET list_id=?, name=?, note=? WHERE id=?",
-               (target_id, display_name, note, item_id))
+    db.execute("UPDATE shopping_list SET list_id=?, name=?, note=?, display_name=?, store_snapshot=? WHERE id=?",
+               (target_id, display_name, note, display_name if data.store else item['display_name'], selected, item_id))
     db.commit()
     return row(db.execute(ITEM_SQL + " WHERE i.id=?", (item_id,)))
 
@@ -277,7 +287,18 @@ def add(data: ItemIn, db=Depends(get_db), user=Depends(current_user), list_id: O
             unit = db.execute("SELECT id FROM units WHERE lower(name)='each' ORDER BY id LIMIT 1").fetchone()
             unit_id = unit['id'] if unit else db.execute("INSERT INTO units(name) VALUES('each')").lastrowid
             product_id = db.execute("INSERT INTO products(name,unit_id) VALUES(?,?)", (data.name.strip(), unit_id)).lastrowid
-    item_id = add_item(db, product_id, data.amount, data.unit_id, data.name, data.note, user["id"], list_id=list_id)
+    if data.store_match:
+        database.ensure_store_lists(db)
+        list_id = db.execute("SELECT id FROM shopping_lists WHERE store=?", (data.store_match.store,)).fetchone()['id']
+    display_name = None
+    if data.store_match:
+        display_name = data.store_match.store_name.strip()
+        size = data.store_match.size.strip()
+        if size and size.casefold() not in display_name.casefold():
+            display_name += ' ' + size
+    item_id = add_item(db, product_id, data.amount, data.unit_id, display_name or data.name,
+                       data.note, user["id"], list_id=list_id, display_name=display_name,
+                       store_snapshot=json.dumps(order_history.snapshot(db, product_id, data.store_match.store), sort_keys=True) if data.store_match else None)
     db.commit()
     if product_id and not data.store_match and db.execute("SELECT kind FROM shopping_lists WHERE id=?", (resolve_list(db, list_id),)).fetchone()['kind'] == 'order':
         missing = db.execute("""SELECT 1 FROM store_settings s WHERE enabled=1 AND NOT EXISTS (
@@ -340,15 +361,12 @@ def edit(item_id: int, data: ItemEdit, db=Depends(get_db), user=Depends(current_
         val = getattr(data, field)
         if val is not None:
             item[field] = val.strip() if field == "name" else val
-    newly_done = data.done is True and not item["done"]
     if "unit_id" in data.model_fields_set:
         item["unit_id"] = data.unit_id
     if data.done is not None:
         item["done"] = int(data.done)
     db.execute("UPDATE shopping_list SET amount = ?, unit_id = ?, note = ?, name = ?, done = ? WHERE id = ?",
                (item["amount"], item["unit_id"], item["note"], item["name"], item["done"], item_id))
-    if newly_done:
-        order_history.record(db, item, data.store)
     db.commit()
     return row(db.execute(ITEM_SQL + " WHERE i.id = ?", (item_id,)))
 
@@ -405,6 +423,13 @@ def bought(item_id: int, data: BoughtIn | None = None, db=Depends(get_db), user=
     if not item:
         db.rollback()
         raise HTTPException(404, "Not on the list")
+    selected = json.loads(item['store_snapshot']) if item['store_snapshot'] else None
+    source = db.execute("SELECT store FROM shopping_lists WHERE id=?", (item['list_id'],)).fetchone()
+    store = selected['store'] if selected else source['store'] or (data.store if data else None)
+    # Legacy retailer items have no reliable product selection to recover.
+    if selected is None and source['store']:
+        selected = dict(store=store, size='', store_item_id='', store_name=item['display_name'] or item['name'],
+                        store_brand='', is_substitute=0)
     result = None
     if item["product_id"]:
         data = data or BoughtIn()
@@ -414,7 +439,17 @@ def bought(item_id: int, data: BoughtIn | None = None, db=Depends(get_db), user=
         except st.StockError as e:
             db.rollback()
             raise HTTPException(400, str(e))
-    order_history.record(db, item, data.store if data else None)
+    display_name = item['display_name']
+    # Older moved items keep their selected title in name.
+    if not display_name and item['name'].strip():
+        source = db.execute("SELECT kind FROM shopping_lists WHERE id=?", (item['list_id'],)).fetchone()
+        if source['kind'] == 'plain':
+            display_name = item['name'].strip()
+    if result and display_name:
+        db.execute("UPDATE stock SET display_name=? WHERE id=?", (display_name, result['stock_id']))
+    if result and selected:
+        db.execute("UPDATE stock SET store_snapshot=? WHERE id=?", (json.dumps(selected, sort_keys=True), result['stock_id']))
+    order_history.record(db, item, store, selected=selected)
     db.execute("DELETE FROM shopping_list WHERE id = ?", (item_id,))
     db.commit()
     return {"ok": True, "stock": result}

@@ -2,6 +2,15 @@
 
 What's changed, newest first. Not bothering with version numbers yet, just dates.
 
+## 2026-10-25
+
+- The Order list still compares prices. Choosing a store match sends the item to one
+  of the fixed Aldi, Coles, IGA or Woolworths lists; custom lists are unchanged.
+- Moving or ticking an item no longer counts as a purchase. "Got it" records the
+  purchase and keeps the selected store title and pack size on the stock entry.
+- Recipes can show nutrition per serving and batch totals. Values stay optional, with
+  a note for estimates.
+
 ## 2026-10-24
 
 - Empty store matches now use remembered purchases and types before a cold

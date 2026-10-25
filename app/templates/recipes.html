@@ -96,6 +96,30 @@
         </ol>
       </div>
 
+      <section class="card nutrition-panel" aria-label="Nutrition per serving">
+        <b>Nutrition per serving</b>
+        <p class="small muted" x-show="!current.nutrition">Nutrition not entered</p>
+        <template x-if="current.nutrition">
+          <div>
+            <p class="small muted" x-show="current.nutrition.serving_note" x-text="current.nutrition.serving_note"></p>
+            <dl class="nutrition-values">
+              <template x-for="field in nutritionFields.filter(f => current.nutrition[f.key] != null)" :key="field.key">
+                <div><dt x-text="field.label"></dt><dd x-text="num(current.nutrition[field.key]) + ' ' + field.unit"></dd></div>
+              </template>
+            </dl>
+            <details class="small" x-show="Object.keys(current.nutrition_batch || {}).length">
+              <summary x-text="'Batch totals (' + num(current.servings) + ' servings)'"></summary>
+              <dl class="nutrition-values">
+                <template x-for="field in nutritionFields.filter(f => current.nutrition_batch?.[f.key] != null)" :key="field.key">
+                  <div><dt x-text="field.label"></dt><dd x-text="num(current.nutrition_batch[field.key]) + ' ' + field.unit"></dd></div>
+                </template>
+              </dl>
+            </details>
+          </div>
+        </template>
+        <p class="small muted" x-show="current.nutrition_note" x-text="current.nutrition_note"></p>
+      </section>
+
       <!-- cook it -->
       <template x-if="cookOpen">
         <div class="modal-bg" @click.self="cookOpen = false">
@@ -175,6 +199,16 @@
         </template>
         <button type="button" class="small" @click="form.ingredients.push({product_id: '', name: '', amount: 1, unit_id: '', note: ''})">+ ingredient</button>
         <p class="muted small">New ingredients are saved to the catalogue only when you save. This adds no stock. If a name already exists, choose that catalogue product above. Units and names can be edited in Products.</p>
+        <details>
+          <summary>Nutrition per serving (optional)</summary>
+          <div class="nutrition-editor">
+            <template x-for="field in nutritionFields" :key="field.key">
+              <label class="field"><span x-text="field.label + ' (' + field.unit + ')'"></span><input type="number" min="0" max="1000000000" step="any" x-model="form.nutrition[field.key]"></label>
+            </template>
+          </div>
+          <label class="field">Serving-size note<input x-model="form.nutrition.serving_note" maxlength="500" placeholder="For example, one bowl"></label>
+          <label class="field">Nutrition note<textarea x-model="form.nutrition_note" maxlength="1000" placeholder="Estimate or source assumptions"></textarea></label>
+        </details>
         <label class="field">Method<textarea x-model="form.instructions"></textarea></label>
         <div class="space-top row">
           <button class="primary" :disabled="busy" x-text="form.reviewing ? 'Save reviewed ingredients' : 'Save'"></button>
@@ -197,6 +231,16 @@ function instructionSteps(text) {
 function recipesPage() {
   return {
     recipes: [], products: [], units: [], locations: [], loaded: false, filter: 'all',
+    nutritionFields: [
+      {key: 'calories_kcal', label: 'Calories', unit: 'kcal'},
+      {key: 'protein_g', label: 'Protein', unit: 'g'},
+      {key: 'carbohydrate_g', label: 'Carbohydrate', unit: 'g'},
+      {key: 'sugars_g', label: 'Sugars', unit: 'g'},
+      {key: 'fat_g', label: 'Fat', unit: 'g'},
+      {key: 'saturated_fat_g', label: 'Saturated fat', unit: 'g'},
+      {key: 'fibre_g', label: 'Fibre', unit: 'g'},
+      {key: 'sodium_mg', label: 'Sodium', unit: 'mg'},
+    ],
     current: null, servings: null, form: null, busy: false,
     slots: ['breakfast', 'lunch', 'dinner', 'snack', 'dessert'],
     planOpen: false, plan: { day: today(), slot: 'dinner', servings: null },
@@ -249,12 +293,19 @@ function recipesPage() {
         this.form = { request_id: saveRequestId(), id: r.id, name: r.name, servings: r.servings, instructions: r.instructions,
           ingredients: r.ingredients.map(i => ({ product_id: i.product_id, amount: i.amount, unit_id: i.unit_id || i.stock_unit_id, note: i.note })) };
       }
+      this.form.nutrition_note = r?.nutrition_note || '';
+      this.form.nutrition = Object.fromEntries(this.nutritionFields.map(field => [field.key, r?.nutrition?.[field.key] ?? '']));
+      this.form.nutrition.serving_note = r?.nutrition?.serving_note || '';
     },
     async save() {
       if (this.busy) return;
       this.busy = true;
       const f = this.form;
       const body = { request_id: f.request_id, name: f.name, servings: f.servings, instructions: f.instructions,
+        nutrition_note: f.nutrition_note,
+        nutrition: {...Object.fromEntries(this.nutritionFields.map(field => [field.key,
+          f.nutrition[field.key] === '' || f.nutrition[field.key] == null ? null : Number(f.nutrition[field.key])])),
+          serving_note: f.nutrition.serving_note},
         ingredients: f.ingredients.map(ingredientBody) };
       try {
         const r = f.id ? await api('/api/recipes/' + f.id, { method: 'PUT', body })

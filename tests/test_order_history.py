@@ -29,30 +29,36 @@ class OrderHistory(unittest.TestCase):
 
     def test_move_completion_and_hint(self):
         item = self.add(24)
-        shopping.move(item['id'], shopping.MoveIn(store='coles', list_id=2),
-                      db=self.db, user={'id': None}, list_id=1)
+        moved = shopping.move(item['id'], shopping.MoveIn(store='coles'),
+                              db=self.db, user={'id': None}, list_id=1)
+        self.assertEqual(shopping.history(1, db=self.db, user={}), [])
+        shopping.edit(item['id'], shopping.ItemEdit(done=True), db=self.db, user={}, list_id=moved['list_id'])
+        self.assertEqual(shopping.history(1, db=self.db, user={}), [])
+        shopping.bought(item['id'], db=self.db, user={'id': None}, list_id=moved['list_id'])
         history = shopping.history(1, db=self.db, user={})
         self.assertEqual((history[0]['amount'], history[0]['size'], history[0]['store']),
                          (24, '24x600mL', 'coles'))
         item = self.add(3)
-        self.assertEqual(item['amount'], 3)
         self.assertEqual(item['typical_amount'], 24)
         self.assertEqual(item['typical_unit_id'], 1)
         shopping.edit(item['id'], shopping.ItemEdit(done=True, amount=2), db=self.db, user={}, list_id=1)
         shopping.edit(item['id'], shopping.ItemEdit(done=True), db=self.db, user={}, list_id=1)
+        self.assertEqual(len(shopping.history(1, db=self.db, user={})), 1)
+        shopping.bought(item['id'], db=self.db, user={'id': None}, list_id=1)
         history = shopping.history(1, db=self.db, user={})
         self.assertEqual(len(history), 2)
         self.assertEqual(history[0]['amount'], 2)
         self.assertIsNone(history[0]['store'])
 
-    def test_history_failure_keeps_completion(self):
+    def test_history_failure_keeps_purchase(self):
         item = self.add()
         self.db.execute("""CREATE TRIGGER reject_history BEFORE INSERT ON order_history
             BEGIN SELECT RAISE(ABORT, 'unavailable'); END""")
         self.db.commit()
         with self.assertLogs('app.order_history', level='WARNING'):
-            shopping.edit(item['id'], shopping.ItemEdit(done=True), db=self.db, user={}, list_id=1)
-        self.assertEqual(self.db.execute('SELECT done FROM shopping_list').fetchone()[0], 1)
+            shopping.bought(item['id'], db=self.db, user={'id': None}, list_id=1)
+        self.assertIsNone(self.db.execute('SELECT * FROM shopping_list').fetchone())
+        self.assertEqual(self.db.execute('SELECT amount FROM stock').fetchone()[0], 1)
 
     def test_recent_mode_and_store_size(self):
         for amount in [100] * 30 + [24] * 12 + [1] * 8:
@@ -125,7 +131,7 @@ class OrderHistory(unittest.TestCase):
         self.assertEqual(shopping.history(1, db=self.db, user={})[0]['size'], '24x600mL')
         self.assertIsNone(self.db.execute('SELECT 1 FROM shopping_list').fetchone())
 
-    def test_migration_backfills_once_and_preserves_rows(self):
+    def test_migration_preserves_history_without_teaching_checked_items(self):
         with tempfile.TemporaryDirectory() as scratch:
             path = Path(scratch)
             with patch.object(database, 'DATA_DIR', path), patch.object(database, 'DB_PATH', path / 'larder.db'), patch.object(database, 'UPLOAD_DIR', path / 'uploads'):
@@ -136,12 +142,14 @@ class OrderHistory(unittest.TestCase):
                 list_id = conn.execute('SELECT id FROM shopping_lists LIMIT 1').fetchone()[0]
                 conn.execute('INSERT INTO shopping_list(list_id,product_id,amount,done) VALUES(?,1,24,1)', (list_id,))
                 conn.execute('INSERT INTO shopping_list(list_id,product_id,amount,done) VALUES(?,1,3,0)', (list_id,))
+                conn.execute("INSERT INTO order_history(product_id,amount,store,store_name) VALUES(1,7,'coles','Keep exact title')")
+                preserved = [tuple(r) for r in conn.execute('SELECT * FROM order_history')]
                 conn.commit()
                 conn.close()
                 database.init_db()
                 database.init_db()
                 conn = database.connect()
-                self.assertEqual(conn.execute('SELECT amount,store,size FROM order_history').fetchall()[0][:], (24, None, ''))
+                self.assertEqual([tuple(r) for r in conn.execute('SELECT * FROM order_history')], preserved)
                 self.assertEqual(conn.execute('SELECT COUNT(*) FROM order_history').fetchone()[0], 1)
                 self.assertEqual(conn.execute('SELECT COUNT(*) FROM shopping_list').fetchone()[0], 2)
                 conn.execute('DELETE FROM order_history')

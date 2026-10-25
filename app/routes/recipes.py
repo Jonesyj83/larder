@@ -1,3 +1,4 @@
+import json
 import math
 import sqlite3
 from typing import Optional
@@ -14,7 +15,31 @@ from ..ingredients import MAX_SERVINGS, IngredientIn, atomic_save, save_ingredie
 router = APIRouter(prefix="/api/recipes", tags=["recipes"])
 
 
+class NutritionIn(BaseModel):
+    calories_kcal: Optional[float] = Field(default=None, ge=0, le=1_000_000_000, allow_inf_nan=False)
+    protein_g: Optional[float] = Field(default=None, ge=0, le=1_000_000_000, allow_inf_nan=False)
+    carbohydrate_g: Optional[float] = Field(default=None, ge=0, le=1_000_000_000, allow_inf_nan=False)
+    sugars_g: Optional[float] = Field(default=None, ge=0, le=1_000_000_000, allow_inf_nan=False)
+    fat_g: Optional[float] = Field(default=None, ge=0, le=1_000_000_000, allow_inf_nan=False)
+    saturated_fat_g: Optional[float] = Field(default=None, ge=0, le=1_000_000_000, allow_inf_nan=False)
+    fibre_g: Optional[float] = Field(default=None, ge=0, le=1_000_000_000, allow_inf_nan=False)
+    sodium_mg: Optional[float] = Field(default=None, ge=0, le=1_000_000_000, allow_inf_nan=False)
+    serving_note: str = Field(default='', max_length=500)
+
+
+def save_nutrition(db, recipe_id, data):
+    if 'nutrition_note' in data.model_fields_set:
+        db.execute("UPDATE recipes SET nutrition_note=? WHERE id=?", (data.nutrition_note, recipe_id))
+    if 'nutrition' in data.model_fields_set:
+        value = data.nutrition.model_dump() if data.nutrition else None
+        if value and not any(v is not None for k, v in value.items() if k != 'serving_note') and not value['serving_note'].strip():
+            value = None
+        db.execute("UPDATE recipes SET nutrition=? WHERE id=?", (json.dumps(value) if value else None, recipe_id))
+
+
 class RecipeIn(BaseModel):
+    nutrition_note: str = Field(default="", max_length=1000)
+    nutrition: Optional[NutritionIn] = None
     request_id: Optional[str] = Field(default=None, min_length=1, max_length=128)
     name: str
     servings: float = Field(default=2, gt=0, le=MAX_SERVINGS, allow_inf_nan=False)
@@ -62,6 +87,9 @@ def check(db, recipe_id, servings=None):
             i["enough"] = i["missing"] <= 1e-9
         if not i["enough"]:
             missing += 1
+    r['nutrition'] = json.loads(r['nutrition']) if r['nutrition'] else None
+    r['nutrition_batch'] = {key: value * r['servings'] for key, value in r['nutrition'].items()
+                            if key != 'serving_note' and value is not None} if r['nutrition'] else None
     r["servings_wanted"] = servings
     r["ingredients"] = ings
     r["missing_count"] = missing
@@ -107,6 +135,7 @@ def add_recipe(data: RecipeIn, db=Depends(get_db), user=Depends(current_user)):
         cur = db.execute("INSERT INTO recipes (name, servings, instructions, created_by) VALUES (?, ?, ?, ?)",
                          (data.name.strip(), data.servings, data.instructions, user["id"]))
         _save_ingredients(db, cur.lastrowid, data.ingredients)
+        save_nutrition(db, cur.lastrowid, data)
     except sqlite3.IntegrityError:
         db.rollback()
         raise HTTPException(400, "One of the ingredients points at a product or unit that doesn't exist")
@@ -128,6 +157,7 @@ def edit_recipe(recipe_id: int, data: RecipeIn, db=Depends(get_db), user=Depends
         db.execute("UPDATE recipes SET name = ?, servings = ?, instructions = ? WHERE id = ?",
                    (data.name.strip(), data.servings, data.instructions, recipe_id))
         _save_ingredients(db, recipe_id, data.ingredients)
+        save_nutrition(db, recipe_id, data)
     except sqlite3.IntegrityError:
         db.rollback()
         raise HTTPException(400, "One of the ingredients points at a product or unit that doesn't exist")

@@ -77,10 +77,10 @@ class ShoppingLists(MemoryDB):
         link = self.db.execute('SELECT * FROM product_store_links WHERE product_id=?', (pid,)).fetchone()
         self.assertEqual(link['store_item_id'], '42')
         with self.assertRaises(HTTPException):
-            shop.move(item['id'], shop.MoveIn(name='Weekend', store='coles'), self.db, USER)
+            shop.move(item['id'], shop.MoveIn(name='Weekend', store='coles'), self.db, USER, list_id=item['list_id'])
         self.db.rollback()
-        moved = shop.move(item['id'], shop.MoveIn(name='Weekend', store='woolworths'), self.db, USER)
-        self.assertEqual(moved['name'], 'Woolworths Salt · 500g')
+        moved = shop.move(item['id'], shop.MoveIn(name='Weekend', store='woolworths'), self.db, USER, list_id=item['list_id'])
+        self.assertEqual(moved['name'], 'Woolworths Salt 500g')
         self.assertEqual(moved['note'], 'Woolworths · $2.50 · For baking')
         self.assertEqual(moved['product_id'], pid)
         target = moved['list_id']
@@ -109,9 +109,9 @@ class ShoppingLists(MemoryDB):
                 module.init_db()
                 db = module.connect()
                 after = db.execute('SELECT * FROM shopping_list ORDER BY id').fetchall()
-                self.assertEqual([tuple(r)[:-1] for r in after], before)
+                self.assertEqual([tuple(r)[:len(before[0])] for r in after], before)
                 self.assertEqual(len({r['list_id'] for r in after}), 1)
-                self.assertEqual(tuple(db.execute('SELECT name,kind FROM shopping_lists').fetchone()), ('Shopping', 'order'))
+                self.assertEqual(tuple(db.execute('SELECT name,kind FROM shopping_lists WHERE kind="order"').fetchone()), ('Shopping', 'order'))
                 self.assertEqual(db.execute('SELECT COUNT(*) FROM shopping_list WHERE list_id IS NULL').fetchone()[0], 0)
                 self.assertEqual(db.execute('PRAGMA foreign_key_check').fetchall(), [])
                 with self.assertRaises(sqlite3.IntegrityError):
@@ -159,7 +159,7 @@ class ShoppingLists(MemoryDB):
                     module.init_db()
                     db = module.connect()
                     self.assertEqual([r['id'] for r in db.execute("SELECT id FROM shopping_lists WHERE kind='order'")], [2 if multiple else 1])
-                    self.assertEqual(db.execute('SELECT COUNT(*) FROM shopping_lists').fetchone()[0], 2 if multiple else 1)
+                    self.assertEqual(db.execute('SELECT COUNT(*) FROM shopping_lists').fetchone()[0], 6 if multiple else 5)
                     self.assertEqual(db.execute('SELECT COUNT(*) FROM shopping_list').fetchone()[0], 3 if multiple else 1)
                     if multiple:
                         self.assertEqual(db.execute('SELECT kind FROM shopping_lists WHERE id=1').fetchone()[0], 'plain')
