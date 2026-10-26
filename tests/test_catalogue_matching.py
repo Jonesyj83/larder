@@ -113,6 +113,23 @@ class CatalogueMatching(unittest.TestCase):
         self.assertEqual(pricing.strongest_match('red rock soy crackers', [other, crackers]), crackers)
         self.assertIsNone(pricing.strongest_match('red rock soy chips', [other, crackers]))
 
+    def test_false_brand_collision_does_not_hide_exact_product(self):
+        prawns = dict(store_item_id='6049676', name='Woolworths Frozen Raw Prawns Tail Off',
+                      brand='Woolworths', size='500g', price=17.50)
+        backpack = dict(store_item_id='backpack', name='Disney Frozen Kids 15" Backpack',
+                        brand='Frozen', size=None, price=29.99)
+        picked = pricing.strongest_match('Frozen Raw Prawns Tail Off', [prawns, backpack],
+                                         store='woolworths')
+        self.assertEqual(picked, prawns)
+
+    def test_genuine_explicit_brand_still_filters_candidates(self):
+        own = dict(store_item_id='own', name='Woolworths Frozen Raw Prawns Tail Off',
+                   brand='Woolworths', size='500g')
+        other = dict(store_item_id='other', name='Frozen Raw Prawns Tail Off',
+                     brand='Other', size='500g')
+        self.assertEqual(pricing.strongest_match('woolworths frozen raw prawns tail off',
+                         [other, own], store='woolworths'), own)
+
     def test_soy_milk_residual_tie_uses_plainest_house_title(self):
         candidates = json.loads((Path(__file__).parent / 'fixtures' / 'soy_milk_tie.json').read_text())
         self.db.executemany(

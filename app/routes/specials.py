@@ -2,12 +2,12 @@ import json
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from ..auth import current_user
 from ..db import begin, get_db, row, rows
-from .shopping import add_item, record_source, resolve_list
+from .shopping import add_item, record_source, resolve_list, _match_in_background
 
 router = APIRouter(prefix='/api/specials', tags=['specials'], dependencies=[Depends(current_user)])
 STORES = {
@@ -283,7 +283,7 @@ class AddSpecial(BaseModel):
 
 
 @router.post('/add')
-def add_special(data: AddSpecial, db=Depends(get_db), user=Depends(current_user)):
+def add_special(data: AddSpecial, db=Depends(get_db), user=Depends(current_user), background_tasks: BackgroundTasks = None):
     if data.store not in STORES:
         raise HTTPException(404, 'Unknown store')
     begin(db)
@@ -301,8 +301,21 @@ def add_special(data: AddSpecial, db=Depends(get_db), user=Depends(current_user)
                                       (existing['id'], data.store)))
             if not conflict:
                 product_id = existing['id']
-    display_name = offer['name'].strip()
     size = (offer.get('size') or '').strip()
+    if product_id is None:
+        product_name = offer['name'].strip()
+        if row(db.execute('SELECT 1 FROM products WHERE name=? COLLATE NOCASE LIMIT 1', (product_name,))):
+            qualifiers = ' '.join(part for part in ((offer.get('brand') or '').strip(), size) if part)
+            base_name = f"{product_name} ({qualifiers or 'special'})"
+            product_name = base_name
+            suffix = 2
+            while row(db.execute('SELECT 1 FROM products WHERE name=? COLLATE NOCASE LIMIT 1', (product_name,))):
+                product_name = f"{base_name} {suffix}"
+                suffix += 1
+        unit = row(db.execute("SELECT id FROM units WHERE lower(name)='each' ORDER BY id LIMIT 1"))
+        unit_id = unit['id'] if unit else db.execute("INSERT INTO units(name) VALUES('each')").lastrowid
+        product_id = db.execute("INSERT INTO products(name,unit_id) VALUES(?,?)", (product_name, unit_id)).lastrowid
+    display_name = offer['name'].strip()
     if size and size.casefold() not in display_name.casefold():
         display_name = f'{display_name} {size}'
     link = row(db.execute('SELECT id FROM product_store_links WHERE store=? AND store_item_id=?',
@@ -310,15 +323,14 @@ def add_special(data: AddSpecial, db=Depends(get_db), user=Depends(current_user)
     list_id = resolve_list(db)
     store_snapshot = json.dumps({'store':data.store,'store_item_id':str(offer['item_id']),'offer_id':data.offer_id,'name':offer['name'],
         'size':offer.get('size') or '', 'price':offer['price'],'offer_date':offer.get('offer_date')},sort_keys=True)
-    if product_id is not None:
+    already = row(db.execute("""SELECT i.id FROM shopping_list i
+        JOIN shopping_sources s ON s.item_id=i.id
+        WHERE i.product_id IS NULL AND i.list_id=? AND i.done=0 AND s.kind='special'
+          AND s.source_ref=? AND s.label=? ORDER BY i.id LIMIT 1""",
+        (list_id, data.offer_id, data.store)))
+    if not already:
         already = row(db.execute("SELECT id FROM shopping_list WHERE product_id=? AND list_id=? AND done=0 ORDER BY id LIMIT 1",
                                  (product_id, list_id)))
-    else:
-        already = row(db.execute("""SELECT i.id FROM shopping_list i
-            JOIN shopping_sources s ON s.item_id=i.id
-            WHERE i.product_id IS NULL AND i.list_id=? AND i.done=0 AND s.kind='special'
-              AND s.source_ref=? AND s.label=? ORDER BY i.id LIMIT 1""",
-            (list_id, data.offer_id, data.store)))
     with db:
         if product_id is not None and not exact and not link:
             cur = db.execute("""INSERT INTO product_store_links(product_id,store,store_item_id,store_name,size,matched_by)
@@ -336,20 +348,30 @@ def add_special(data: AddSpecial, db=Depends(get_db), user=Depends(current_user)
         if link_id and not already_source:
             db.execute("""INSERT INTO store_price_checks(link_id,price,was_price,unit_price,unit_measure,on_special)
                 VALUES(?,?,?,?,?,1)""", (link_id,offer['price'],offer.get('was_price'),offer.get('unit_price'),offer.get('unit_measure') or ''))
+        elif link_id and already_source:
+            check = row(db.execute("SELECT id FROM store_price_checks WHERE link_id=? ORDER BY checked_at DESC,id DESC LIMIT 1", (link_id,)))
+            if check:
+                db.execute("UPDATE store_price_checks SET price=?,was_price=?,unit_price=?,unit_measure=?,on_special=1 WHERE id=?",
+                    (offer['price'],offer.get('was_price'),offer.get('unit_price'),offer.get('unit_measure') or '',check['id']))
+            else:
+                db.execute("""INSERT INTO store_price_checks(link_id,price,was_price,unit_price,unit_measure,on_special)
+                    VALUES(?,?,?,?,?,1)""", (link_id,offer['price'],offer.get('was_price'),offer.get('unit_price'),offer.get('unit_measure') or ''))
         if already:
             outcome, item_id = 'already_on_order', already['id']
-            db.execute('UPDATE shopping_list SET store_snapshot=?, display_name=? WHERE id=?',
-                       (store_snapshot, display_name, item_id))
+            product_unit = row(db.execute('SELECT COALESCE(p.purchase_unit_id,p.unit_id) AS unit_id FROM products p WHERE p.id=?', (product_id,)))
+            unit_id = product_unit['unit_id'] if product_unit else None
+            db.execute('UPDATE shopping_list SET product_id=?,unit_id=COALESCE(unit_id,?),store_snapshot=?,display_name=? WHERE id=?',
+                       (product_id,unit_id,store_snapshot,display_name,item_id))
             if not already_source:
                 record_source(db, item_id, 'special', data.offer_id, data.store, 1, user['id'])
         else:
-            if product_id is None:
-                item_id = add_item(db, None, 1, name=offer['name'], user_id=user['id'], source='special',
-                    source_ref=data.offer_id, source_label=data.store, list_id=list_id, display_name=display_name,
-                    store_snapshot=store_snapshot)
-            else:
-                item_id = add_item(db, product_id, 1, name='', user_id=user['id'], source='special',
-                    source_ref=data.offer_id, source_label=data.store, list_id=list_id, display_name=display_name,
-                    store_snapshot=store_snapshot)
+            item_id = add_item(db, product_id, 1, name='', user_id=user['id'], source='special',
+                source_ref=data.offer_id, source_label=data.store, list_id=list_id, display_name=display_name,
+                store_snapshot=store_snapshot)
             outcome = 'added'
+    missing = db.execute("""SELECT 1 FROM store_settings s WHERE enabled=1 AND NOT EXISTS (
+        SELECT 1 FROM product_store_links l WHERE l.product_id=? AND l.store=s.store)""", (product_id,)).fetchone()
+    if missing and background_tasks is not None:
+        name = row(db.execute("SELECT name FROM products WHERE id=?", (product_id,)))['name']
+        background_tasks.add_task(_match_in_background, product_id, name)
     return {'outcome':outcome,'product_id':product_id,'item_id':item_id,'store':data.store}

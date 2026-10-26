@@ -790,12 +790,27 @@ def strongest_match(name, candidates, preferred_size=None, preferred_type=None, 
     leading = re.findall(r"\w+", unicodedata.normalize("NFKC", stripped).casefold())
     first = leading[0] if leading else ""
     brands = {normalized_name(p.get("brand") or "") for p in candidates}
+    def candidate_words(c):
+        # Some stores (Coles especially) strip the brand clean out of the
+        # name itself ("Soft Drink Cola Bottle" with brand="Pepsi") -- count
+        # the brand's own words too everywhere a candidate's words get checked,
+        # or a brand-only query like "Pepsi" could never recall a word it's
+        # genuinely claiming, just not inside the name text.
+        return name_words(c["name"]) | name_words(c.get("brand") or "")
+
     brand = normalized_name(BRAND_ALIASES.get(first, first))
-    required_brand = brand if brand in brands and first not in DEFAULT_VARIANT else None
+    def supports_product_identity(c, brand_name):
+        return (normalized_name(c.get("brand") or "") == brand_name
+                and words - name_words(brand_name) <= candidate_words(c))
+
+    required_brand = (brand if brand in brands and first not in DEFAULT_VARIANT
+                      and any(supports_product_identity(c, brand) for c in candidates) else None)
     if not required_brand:
         required_brand = next((normalized_name(" ".join(leading[:n]))
                                for n in range(len(leading), 1, -1)
-                               if normalized_name(" ".join(leading[:n])) in brands), None)
+                               if normalized_name(" ".join(leading[:n])) in brands
+                               and any(supports_product_identity(c, normalized_name(" ".join(leading[:n])))
+                                       for c in candidates)), None)
     required_brands = {required_brand} if required_brand else set()
     if required_brand and any(normalized_name(" ".join(leading[:n])) == required_brand
                               for n in range(1, len(leading) + 1)):
@@ -808,14 +823,6 @@ def strongest_match(name, candidates, preferred_size=None, preferred_type=None, 
             if any(normalized_name(" ".join(label[:n])) == required_brand
                    for n in range(1, len(label))):
                 required_brands.add(normalized_name(candidate["brand"]))
-    def candidate_words(c):
-        # Some stores (Coles especially) strip the brand clean out of the
-        # name itself ("Soft Drink Cola Bottle" with brand="Pepsi" sitting
-        # separately) -- count the brand's own words too everywhere a
-        # candidate's words get checked, or a brand-only query like
-        # "Pepsi" could never recall a word it's genuinely claiming, just
-        # not inside the name text.
-        return name_words(c["name"]) | name_words(c.get("brand") or "")
     plain_category = PLAIN_CATEGORY_WORDS.get(next(iter(words))) if len(words) == 1 else None
     class_words = words - name_words(required_brand or '')
     # Explicit descriptors outrank remembered classes. Only use history

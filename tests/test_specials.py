@@ -10,6 +10,38 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class SpecialsFlow(unittest.TestCase):
+    def test_productless_special_add_upgrades_order_row_and_queues_matching(self):
+        with tempfile.TemporaryDirectory(prefix='larder-specials-upgrade-') as data:
+            env = dict(os.environ, LARDER_DATA=data, PYTHONPATH=str(ROOT), PYTHONDONTWRITEBYTECODE='1')
+            result = subprocess.run([sys.executable, '-c', r'''
+from datetime import date
+from fastapi import BackgroundTasks
+from app.main import app
+from app import db
+from app.routes.specials import AddSpecial, add_special
+from app.routes.shopping import _match_in_background
+
+conn=db.connect()
+conn.execute("INSERT INTO coles_catalogue(coles_id,name,size,price,was_price,unit_price,unit_measure,updated_at) VALUES(3580166,'Frozen Raw Prawns Tail Off','500g',12,16,2.4,'100g',datetime('now'))")
+conn.execute("UPDATE store_settings SET enabled=1 WHERE store IN ('coles','woolworths')")
+order=conn.execute("SELECT id FROM shopping_lists WHERE kind='order'").fetchone()['id']
+item=conn.execute("INSERT INTO shopping_list(name,amount,list_id,display_name,store_snapshot) VALUES('Frozen Raw Prawns Tail Off',1,?,'Frozen Raw Prawns Tail Off 500g','{}')",(order,)).lastrowid
+conn.execute("INSERT INTO shopping_sources(item_id,kind,source_ref,label,amount) VALUES(?,'special','3580166','coles',1)",(item,))
+conn.commit()
+tasks=BackgroundTasks()
+result=add_special(AddSpecial(store='coles',offer_id='3580166'), db=conn, user={'id':None}, background_tasks=tasks)
+assert result['product_id'] is not None, result
+assert result['item_id']==item, result
+assert len(tasks.tasks)==1 and tasks.tasks[0].func is _match_in_background, tasks.tasks
+row=conn.execute('SELECT product_id,display_name FROM shopping_list WHERE id=?',(item,)).fetchone()
+assert row['product_id']==result['product_id'] and row['display_name']=='Frozen Raw Prawns Tail Off 500g', dict(row)
+link=conn.execute("SELECT * FROM product_store_links WHERE product_id=? AND store='coles'",(result['product_id'],)).fetchone()
+assert link and link['store_item_id']=='3580166' and link['store_name']=='Frozen Raw Prawns Tail Off' and link['size']=='500g', dict(link) if link else None
+price=conn.execute('SELECT price,was_price,unit_price,unit_measure,on_special FROM store_price_checks WHERE link_id=?',(link['id'],)).fetchone()
+assert tuple(price)==(12.0,16.0,2.4,'100g',1), tuple(price)
+'''], cwd=ROOT, env=env, text=True, capture_output=True, timeout=60)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     def test_woolworths_category_labels_match_the_live_source_tree(self):
         from app.pricing.stores import WOOLWORTHS_CATALOGUE_CATEGORIES
         from app.routes.specials import WOOLWORTHS_CATEGORY_LABELS
@@ -237,7 +269,7 @@ async def run():
         sausage_offer = await c.get('/api/specials?store=woolworths&q=Sausages')
         sausage_offer = sausage_offer.json()['offers'][0]
         selected = await c.post('/api/specials/add', json={'store':'woolworths','offer_id':sausage_offer['offer_id']})
-        assert selected.status_code == 200 and selected.json()['product_id'] is None, selected.text
+        assert selected.status_code == 200 and selected.json()['product_id'] is not None, selected.text
         assert oats['product_id'] == existing_product
         assert {x['offer_id'] for x in listing.json()['offers'] if x['store']=='coles'} == {'1'} | {str(i) for i in range(4,70)}
         assert any(x['offer_id']=='active:'+date.today().isoformat() for x in listing.json()['offers'])
@@ -245,7 +277,7 @@ async def run():
         added = await c.post('/api/specials/add', json={'store':'coles','offer_id':offer['offer_id']})
         assert added.status_code == 200, added.text
         assert added.json()['outcome'] == 'added'
-        assert added.json()['product_id'] is None
+        assert added.json()['product_id'] is not None
         exact_added = await c.post('/api/specials/add', json={'store':'coles','offer_id':'6'})
         assert exact_added.status_code == 200 and exact_added.json()['product_id']==exact_product, exact_added.text
         check_conn=db.connect()
@@ -254,12 +286,14 @@ async def run():
         checks_before=check_conn.execute('SELECT count(*) FROM store_price_checks WHERE link_id=?',(conflict_link,)).fetchone()[0]
         check_conn.close()
         conflicting_add = await c.post('/api/specials/add', json={'store':'coles','offer_id':'7'})
-        assert conflicting_add.status_code == 200 and conflicting_add.json()['outcome']=='added' and conflicting_add.json()['product_id'] is None, conflicting_add.text
+        assert conflicting_add.status_code == 200 and conflicting_add.json()['outcome']=='added' and conflicting_add.json()['product_id'] is not None, conflicting_add.text
         check_conn=db.connect()
         assert check_conn.execute('SELECT count(*) FROM store_price_checks WHERE link_id=?',(conflict_link,)).fetchone()[0] == checks_before
         assert check_conn.execute('SELECT count(*) FROM shopping_list').fetchone()[0] == 5
-        fallback = check_conn.execute("SELECT id,name,store_snapshot FROM shopping_list WHERE product_id IS NULL AND name='Conflicting household product'").fetchone()
-        assert fallback and '\"store_item_id\": \"7\"' in fallback['store_snapshot']
+        fallback = check_conn.execute("""SELECT i.id,i.product_id,i.display_name,i.store_snapshot FROM shopping_list i
+            JOIN shopping_sources s ON s.item_id=i.id WHERE s.kind='special' AND s.source_ref='7' AND s.label='coles'""").fetchone()
+        assert fallback and fallback['product_id'] is not None and fallback['display_name']=='Conflicting household product 1kg'
+        assert '\"store_item_id\": \"7\"' in fallback['store_snapshot']
         fallback_id = fallback['id']
         check_conn.execute("UPDATE coles_catalogue SET price=2.25 WHERE coles_id=7")
         check_conn.commit()
@@ -290,17 +324,17 @@ async def run():
         added_item_id = conn.execute("SELECT item_id FROM shopping_sources WHERE kind='special' AND source_ref=? AND label='coles'",(offer['offer_id'],)).fetchone()[0]
         item = conn.execute('SELECT product_id,name,list_id,display_name,store_snapshot FROM shopping_list WHERE id=?',(added_item_id,)).fetchone()
         count = conn.execute('SELECT count(*) FROM shopping_list').fetchone()[0]
-        assert item['product_id'] is None and item['name']=='Woolworths 6 Pack Beef Sausages 505g'
+        assert item['product_id'] is not None and item['name']==''
         assert item['display_name']=='Woolworths 6 Pack Beef Sausages 505g'
         assert '"name": "Woolworths 6 Pack Beef Sausages 505g"' in item['store_snapshot'] and '"size": "505g"' in item['store_snapshot'] and '"price": 2.0' in item['store_snapshot']
-        assert conn.execute("SELECT 1 FROM product_store_links WHERE store='coles' AND store_item_id='1'").fetchone() is None
-        assert conn.execute('SELECT count(*) FROM products').fetchone()[0] == products_before_specials
+        assert tuple(conn.execute("SELECT product_id FROM product_store_links WHERE store='coles' AND store_item_id='1'").fetchone()) == (item['product_id'],)
+        assert conn.execute('SELECT count(*) FROM products').fetchone()[0] == products_before_specials + 3
         assert count==5
         repeated = await c.post('/api/specials/add', json={'store':'coles','offer_id':offer['offer_id']})
         assert repeated.status_code==200 and repeated.json()['outcome']=='already_on_order'
         assert conn.execute('SELECT count(*) FROM shopping_list').fetchone()[0]==5
         assert conn.execute("SELECT count(*) FROM shopping_sources WHERE kind='special' AND source_ref=? AND label='coles'",(offer['offer_id'],)).fetchone()[0]==1
-        assert conn.execute('SELECT count(*) FROM products').fetchone()[0]==products_before_specials
+        assert conn.execute('SELECT count(*) FROM products').fetchone()[0]==products_before_specials + 3
         conn.close()
         async def duplicate_retry():
             async with AsyncClient(transport=ASGITransport(app=app), base_url='http://test',
