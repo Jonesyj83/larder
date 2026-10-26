@@ -1,25 +1,11 @@
 # Larder
 
-Keeps track of what's in the fridge, freezer and cupboards, what's on the shopping
-list, the recipes and the meal plan for the week. I'd been running Grocy for a while
-and it's genuinely solid software - properly thought out, does a lot, free. I only
-ever touched about a third of it, and kept working around the rest: chores I wasn't
-going to track, equipment I don't own, a barcode/unit setup that wanted more fiddling
-than I had patience for on a weeknight. So I built Larder to do the parts I actually
-use, in a way that fits how my house actually runs - small portions matter here more
-than most households, I'm away every second week on a rotating roster, and meal
-planning needed to work with what's already sitting in the freezer instead of
-pretending the fridge is empty.
+A self-hosted pantry, meal-planning and shopping app built for Australian households.
 
-It's grown past "cut-down Grocy" since then. There's a household memory for the
-likes/dislikes/habits/conditions that come up in the kitchen, meal planning that
-thinks in batches (cook once, eat the leftovers across the week), purchase price
-history, and a small MCP server so a chat assistant can read and write the same data
-the web pages use. None of that lives inside a single page you have to go hunting
-for - it's built into the same stock/shopping/recipes/meal plan flow as everything
-else. If your household runs differently, Grocy's flexibility will probably suit you
-better - this is still the smaller, opinionated version, just a bit less small than
-it used to be.
+Track what's in the fridge, freezer and cupboards; keep use-by dates, recipes and
+household preferences together; plan meals around what you have; and compare saved
+prices from Coles, Woolworths, Aldi and your local IGA. It defaults to Australian
+date formats and metric units, with support for batch cooking and leftovers.
 
 It's a FastAPI app with a single SQLite file. The frontend is plain HTML with Alpine.js,
 so there's no build step. [CHANGELOG.md](CHANGELOG.md) has what's new.
@@ -165,7 +151,6 @@ Purchase prices stay in the stock log after stock is consumed; the API provides
 product price history and spending totals. A receipt has its own record too
 (`/api/receipts`) - its own total, store and date, separate from the individual
 items bought on it, since whole-receipt discounts don't split evenly per product.
-Work is included in the default locations.
 
 ## API
 
