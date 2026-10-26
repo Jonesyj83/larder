@@ -1,0 +1,10 @@
+[Unit]
+Description=Run the Larder Aldi catalogue crawl weekly
+
+[Timer]
+OnCalendar=Wed *-*-* 20:00:00 Australia/Perth
+RandomizedDelaySec=20m
+Persistent=true
+
+[Install]
+WantedBy=timers.target

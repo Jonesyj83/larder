@@ -82,12 +82,37 @@ leaves the existing matching behavior alone.
 
 Matching a product to a store (via the shopping list) is a one-off search.
 After that, `scripts/refresh_prices.py` re-checks every matched item's
-price directly by its known ID - no searching, no browsing a catalogue,
-just "is this exact item still this price." It's meant to run once a
-night, not inside the web process.
+price against the latest saved catalogue using its known retailer ID. It
+records daily observations for linked items only and runs once a night,
+not inside the web process.
+
+The weekly catalogue crawlers visit every product page for Coles, Woolworths,
+Aldi and the configured IGA store, appending each observation to that store's
+catalogue history. The product price-history API and graph combine those older
+catalogue observations with daily checks for a linked item, so linking it later
+does not hide the prices recorded before the link existed. Purchase history
+remains a separate series.
+
+The supplied systemd user timers run full-catalogue passes on Wednesday in
+AWST: Coles 14:00, Woolworths 17:30, Aldi 20:00 and the configured IGA 22:00.
+Each timer uses a 20-minute randomized delay and `Persistent=true`. Coles and
+Woolworths weekly specials roll over Wednesday; ALDI Special Buys
+also arrive Saturday and are refreshed by the existing nightly job. IGA's
+local rollover day and the retailers' exact publication hours have not been
+verified, so treat these as our observation times, not retailer change-time
+claims. The schedule leaves the nightly 03:15 linked-price refresh in place
+before Thursday shopping.
+Install all four services and timers with:
+
+    cp scripts/larder-{coles,woolworths,aldi,iga}-catalogue.{service,timer} ~/.config/systemd/user/
+    systemctl --user daemon-reload
+    systemctl --user enable --now larder-coles-catalogue.timer larder-woolworths-catalogue.timer larder-aldi-catalogue.timer larder-iga-catalogue.timer
+
+The service templates assume the checkout is `/home/jonesy/larder`; adjust
+`WorkingDirectory`, `ExecStart` and log paths if yours differs.
 
 If you're running this as a systemd user service alongside `larder.service`,
-two more unit files do it:
+the nightly linked-price refresh uses these unit files:
 
     cp scripts/larder-price-refresh.service scripts/larder-price-refresh.timer ~/.config/systemd/user/
     systemctl --user daemon-reload

@@ -125,11 +125,35 @@ def product_history(product_id: int, db=Depends(get_db)):
     for link in links:
         checks = rows(db.execute("""SELECT * FROM store_price_checks WHERE link_id=?
             ORDER BY checked_at,id""", (link["id"],)))
-        prices = [check["price"] for check in checks if check["price"] is not None]
+        # This is deliberately an explicit allowlist: store and identifier
+        # column names cannot come from request data.
+        catalogue_history = {
+            "coles": ("coles_catalogue_history", "coles_id"),
+            "woolworths": ("woolworths_catalogue_history", "stockcode"),
+            "aldi": ("aldi_catalogue_history", "item_id"),
+            "iga": ("iga_catalogue_history", "item_id"),
+        }
+        source = catalogue_history.get(link["store"])
+        observations = list(checks)
+        if source:
+            table, id_column = source
+            catalogue_rows = rows(db.execute(
+                f"SELECT price,was_price,unit_price,unit_measure,price_basis,checked_at,id "
+                f"FROM {table} WHERE {id_column}=? ORDER BY checked_at,id",
+                (link["store_item_id"],)))
+            for observation in catalogue_rows:
+                observation.update(source="catalogue", on_special=bool(
+                    observation["was_price"] is not None and observation["price"] is not None
+                    and observation["was_price"] > observation["price"]), fake_special=False)
+            for check in checks:
+                check["source"] = "daily_check"
+            observations.extend(catalogue_rows)
+        observations.sort(key=lambda item: (item["checked_at"], item["id"], item.get("source", "daily_check")))
+        prices = [item["price"] for item in observations if item["price"] is not None]
         typical = median(prices) if prices else None
         link["typical_price"] = typical
-        for check in checks:
-            check["fake_special"] = bool(check["on_special"] and check["price"] is not None
-                and typical is not None and abs(check["price"] - typical) <= typical * .05 + 1e-9)
-        link["history"] = checks
+        for item in observations:
+            item["fake_special"] = bool(item.get("on_special") and item["price"] is not None
+                and typical is not None and abs(item["price"] - typical) <= typical * .05 + 1e-9)
+        link["history"] = observations
     return {"stores": links, "purchases": purchase_history(db, product_id)}

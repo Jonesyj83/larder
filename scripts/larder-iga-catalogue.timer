@@ -2,7 +2,7 @@
 Description=Run the Larder IGA catalogue crawl weekly
 
 [Timer]
-OnCalendar=Wed *-*-* 02:00:00
+OnCalendar=Wed *-*-* 22:00:00 Australia/Perth
 RandomizedDelaySec=20m
 Persistent=true
 

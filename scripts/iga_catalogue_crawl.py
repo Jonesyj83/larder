@@ -35,12 +35,6 @@ def crawl(db, categories=None, delay=1.0, page_size=36, fetch=None, sleep=None, 
                 categories = stores.iga_categories(session)
             if fetch is None:
                 fetch = lambda category, page: stores.browse_iga_category(store_id, category, page, page_size, session=session)
-        # Resume an interrupted pass, but begin again after a completed one
-        # so weekly runs keep appending price observations.
-        if categories and all(db.execute("SELECT 1 FROM iga_crawl_progress WHERE category=? AND done=1",
-                                         (category,)).fetchone() for category in categories):
-            db.execute("UPDATE iga_crawl_progress SET next_page=1, done=0")
-            db.commit()
         return _crawl(db, catalogue_table="iga_catalogue", history_table="iga_catalogue_history",
                       progress_table="iga_crawl_progress", id_field="item_id", categories=categories,
                       classification=True, fetch=fetch, delay=delay, page_size=page_size, sleep=sleep, log=log, max_retries=max_retries)

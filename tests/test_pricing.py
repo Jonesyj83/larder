@@ -377,6 +377,38 @@ class PricingAPI(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(iga['history'], [])
         self.assertEqual([p['price'] for p in data['purchases']], [0, 20])
 
+    async def test_product_history_merges_prior_catalogue_and_linked_checks_for_each_store(self):
+        mappings = [
+            ('coles', 'coles_catalogue', 'coles_catalogue_history', 'coles_id', 123),
+            ('woolworths', 'woolworths_catalogue', 'woolworths_catalogue_history', 'stockcode', 234),
+            ('aldi', 'aldi_catalogue', 'aldi_catalogue_history', 'item_id', 'a-1'),
+            ('iga', 'iga_catalogue', 'iga_catalogue_history', 'item_id', 'i-1'),
+        ]
+        for index, (store, catalogue, history, key, item_id) in enumerate(mappings):
+            self.db.execute(f"INSERT INTO {catalogue}({key},name,price) VALUES(?,?,?)",
+                            (item_id, 'Milk', 3.0))
+            self.db.execute(f"INSERT INTO {history}({key},price,was_price,unit_price,unit_measure,price_basis,checked_at) "
+                            "VALUES(?,?,?,?,?,?,?)", (item_id, 2.0, 3.0, 2.0, 'L', '{"per_l":2}',
+                                                          f'2026-10-0{index + 1} 12:00:00'))
+            link = pricing.link_product(self.db, 1, store, str(item_id), 'Milk', 1)
+            pricing.record_price(self.db, link, dict(CANDIDATE, price=4.0, on_special=False))
+            self.db.execute("UPDATE store_price_checks SET checked_at=? WHERE link_id=?",
+                            (f'2026-10-0{index + 2} 12:00:00', link))
+        self.db.execute("INSERT INTO stock_log(product_id,kind,amount,price,at) VALUES(1,'purchase',1,5,'2026-10-01')")
+        self.db.commit()
+
+        response = await self.client.get('/api/pricing/products/1/history')
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertEqual([s['store'] for s in data['stores']], ['aldi', 'coles', 'iga', 'woolworths'])
+        for item in data['stores']:
+            self.assertEqual([entry['price'] for entry in item['history']], [2.0, 4.0])
+            self.assertEqual([entry['source'] for entry in item['history']], ['catalogue', 'daily_check'])
+            self.assertTrue(item['history'][0]['on_special'])
+            self.assertEqual(item['history'][0]['unit_measure'], 'L')
+            self.assertEqual(item['history'][0]['price_basis'], '{"per_l":2}')
+        self.assertEqual([p['price'] for p in data['purchases']], [5])
+
     async def test_creation_matches_only_unambiguous_names_and_enabled_stores(self):
         self.db.execute("UPDATE store_settings SET enabled=0 WHERE store='iga'")
         self.db.executescript("""

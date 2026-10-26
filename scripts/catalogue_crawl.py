@@ -15,6 +15,16 @@ def crawl(db, *, catalogue_table, history_table, progress_table, id_field,
     extra_update = ", classification=excluded.classification" if classification else ""
     progress = {r["category"]: r for r in db.execute(
         f"SELECT category, next_page, done FROM {progress_table}").fetchall()}
+    # A complete pass is the starting point for the next scheduled crawl.
+    # Any unfinished category means this is a resume, so preserve all saved
+    # category/page positions in that case.
+    states = [progress.get(category) for category in categories]
+    if (states and any(state and state["done"] for state in states)
+            and all(state is None or state["done"] for state in states)):
+        db.execute(f"UPDATE {progress_table} SET next_page=1, done=0 WHERE category IN ({','.join('?' for _ in categories)})",
+                   tuple(categories))
+        db.commit()
+        progress = {}
     total_written = 0
     requested = False
     try:
