@@ -42,17 +42,6 @@ CREATE TABLE IF NOT EXISTS api_keys (
     last_used TEXT
 );
 
--- Retained legacy settings.
-CREATE TABLE IF NOT EXISTS suggestion_settings (
-    user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
-    provider TEXT NOT NULL DEFAULT '',
-    api_key TEXT NOT NULL DEFAULT '',
-    model TEXT NOT NULL DEFAULT '',
-    base_url TEXT NOT NULL DEFAULT '',
-    reuse_account INTEGER NOT NULL DEFAULT 0,
-    shared INTEGER NOT NULL DEFAULT 0  -- let the rest of the household use it too
-);
-
 CREATE TABLE IF NOT EXISTS locations (
     id INTEGER PRIMARY KEY,
     name TEXT NOT NULL UNIQUE COLLATE NOCASE,
@@ -470,14 +459,6 @@ CREATE TABLE IF NOT EXISTS planning_requests (
     PRIMARY KEY(user_id, kind, request_id)
 );
 
--- Retained legacy history.
-CREATE TABLE IF NOT EXISTS recent_suggestions (
-    id INTEGER PRIMARY KEY,
-    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    name TEXT NOT NULL,
-    created_at TEXT NOT NULL DEFAULT (datetime('now'))
-);
-
 -- Shared household diet and taste preferences.
 CREATE TABLE IF NOT EXISTS household_preferences (
     id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -566,6 +547,21 @@ def ensure_store_lists(conn):
             conn.execute("INSERT INTO shopping_lists(name,store) VALUES(?,?)", (name, store))
 
 
+def drop_suggestion_tables(conn):
+    """The old suggestion feature kept a provider API key in plain text. Blank
+    it before dropping the tables, with secure_delete on so the freed pages are
+    zeroed instead of keeping the key around in the file."""
+    if conn.execute("SELECT 1 FROM schema_migrations WHERE name='drop_suggestion_tables_v1'").fetchone():
+        return
+    conn.execute("PRAGMA secure_delete = ON")
+    if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='suggestion_settings'").fetchone():
+        conn.execute("UPDATE suggestion_settings SET api_key=''")
+    conn.execute("DROP TABLE IF EXISTS suggestion_settings")
+    conn.execute("DROP TABLE IF EXISTS recent_suggestions")
+    conn.execute("PRAGMA secure_delete = OFF")
+    conn.execute("INSERT INTO schema_migrations(name) VALUES('drop_suggestion_tables_v1')")
+
+
 def init_db():
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
@@ -574,6 +570,7 @@ def init_db():
     # all of it under one write lock: two workers starting at once shouldn't both
     # try to add the same column or seed the same rows
     conn.executescript("BEGIN IMMEDIATE;\n" + SCHEMA)
+    drop_suggestion_tables(conn)
     # Retain the selling unit separately from comparative unit prices.
     for table in ('store_price_checks', 'coles_catalogue', 'coles_catalogue_history',
                   'woolworths_catalogue', 'woolworths_catalogue_history',
