@@ -11,104 +11,174 @@ from app.pricing.stores import discount_was_price
 STORE_NAMES = {"coles": "Coles", "woolworths": "Woolworths", "aldi": "Aldi", "iga": "IGA"}
 
 
+# A finished pass that sees fewer than this share of the products the last
+# good pass saw is taken as a broken crawl, not as the store's new range.
+COLLAPSE_RATIO = 0.7
+
+
 def crawl(db, *, catalogue_table, history_table, progress_table, id_field,
           categories, fetch, delay=12.0, page_size=48, sleep=None, log=print, max_retries=2, classification=False):
     sleep = sleep or time.sleep
+    store = catalogue_table.removesuffix("_catalogue")
     extra_column = ", classification" if classification else ""
     extra_value = ",?" if classification else ""
     extra_update = ", classification=excluded.classification" if classification else ""
-    progress = {r["category"]: r for r in db.execute(
-        f"SELECT category, next_page, done FROM {progress_table}").fetchall()}
+
+    def saved_progress():
+        return {r["category"]: r for r in db.execute(
+            f"SELECT category, next_page, done, products, last_products FROM {progress_table}").fetchall()}
+
+    progress = saved_progress()
     # A complete pass is the starting point for the next scheduled crawl.
     # Any unfinished category means this is a resume, so preserve all saved
     # category/page positions in that case.
     states = [progress.get(category) for category in categories]
+    new_pass = not any(states)
     if (states and any(state and state["done"] for state in states)
             and all(state is None or state["done"] for state in states)):
-        db.execute(f"UPDATE {progress_table} SET next_page=1, done=0 WHERE category IN ({','.join('?' for _ in categories)})",
+        db.execute(f"UPDATE {progress_table} SET next_page=1, done=0, products=0 WHERE category IN ({','.join('?' for _ in categories)})",
                    tuple(categories))
-        db.commit()
-        progress = {}
+        progress = saved_progress()
+        new_pass = True
+    if new_pass:
+        db.execute("""INSERT INTO crawl_passes(store, started_at, products) VALUES(?, datetime('now'), 0)
+            ON CONFLICT(store) DO UPDATE SET started_at=excluded.started_at, products=0""", (store,))
+    else:
+        # Resuming a pass that began before passes were dated.
+        db.execute("INSERT OR IGNORE INTO crawl_passes(store, started_at) VALUES(?, NULL)", (store,))
+    db.commit()
     total_written = 0
+    suspect = []
     requested = False
-    try:
-        for category in categories:
-            state = progress.get(category)
-            if state and state["done"]:
+    for category in categories:
+        state = progress.get(category)
+        if state and state["done"]:
+            continue
+        page = state["next_page"] if state else 1
+        seen = state["products"] if state and page > 1 else 0
+        previously = state["last_products"] if state else None
+        misses = 0
+        while True:
+            if requested:
+                sleep(delay)
+            requested = True
+            try:
+                products, total = fetch(category, page)
+            except Exception as exc:
+                misses += 1
+                # A soft block doesn't clear mid-run no matter how long
+                # this one run backs off for -- better to save the spot
+                # and come back next time than burn every remaining
+                # category trying the same wall and getting nothing.
+                log(f"{category} page {page} failed: {type(exc).__name__}: {exc}")
+                if misses >= max_retries:
+                    log(f"blocked for now -- picking back up at {category} page {page} next run")
+                    db.execute(f"""INSERT INTO {progress_table}(category, next_page, done, products) VALUES(?,?,0,?)
+                        ON CONFLICT(category) DO UPDATE SET next_page=excluded.next_page, done=0, products=excluded.products""",
+                        (category, page, seen))
+                    db.commit()
+                    return {"categories": len(categories), "products": total_written, "blocked": True,
+                            "suspect": suspect, "complete": False}
+                sleep(delay * (3 ** misses))
                 continue
-            page = state["next_page"] if state else 1
-            misses = 0
-            while True:
-                if requested:
-                    sleep(delay)
-                requested = True
-                try:
-                    products, total = fetch(category, page)
-                except Exception as exc:
-                    misses += 1
-                    # A soft block doesn't clear mid-run no matter how long
-                    # this one run backs off for -- better to save the spot
-                    # and come back next time than burn every remaining
-                    # category trying the same wall and getting nothing.
-                    log(f"{category} page {page} failed: {type(exc).__name__}: {exc}")
-                    if misses >= max_retries:
-                        log(f"blocked for now -- picking back up at {category} page {page} next run")
-                        db.execute(f"""INSERT INTO {progress_table}(category, next_page, done) VALUES(?,?,0)
-                            ON CONFLICT(category) DO UPDATE SET next_page=excluded.next_page, done=0""",
-                            (category, page))
-                        db.commit()
-                        return {"categories": len(categories), "products": total_written, "blocked": True}
+            if not products and page == 1 and previously:
+                # Nothing at all where the last pass found products is far
+                # more likely a page that failed to parse, or a retailer
+                # change, than a whole category emptying overnight.
+                misses += 1
+                log(f"{category} came back empty, though it had {previously} products last time")
+                if misses < max_retries:
                     sleep(delay * (3 ** misses))
                     continue
-                misses = 0
-                if not products:
-                    db.execute(f"""INSERT INTO {progress_table}(category, next_page, done) VALUES(?,?,1)
-                        ON CONFLICT(category) DO UPDATE SET next_page=excluded.next_page, done=1""", (category, page))
-                    db.commit()
-                    break
-                for p in products:
-                    if catalogue_table == 'aldi_catalogue':
-                        from app.pricing.stores import aldi_classification
-                        p = dict(p, classification=aldi_classification(category))
-                    # Whatever a store's adapter sends, only a real discount
-                    # is kept as a was price in the snapshot or the history.
-                    p = dict(p, was_price=discount_was_price(p["price"], p["was_price"]))
-                    db.execute(f"""INSERT INTO {catalogue_table}
-                            ({id_field}, name, brand, size, price, was_price, unit_price, unit_measure, price_basis, category{extra_column}, updated_at)
-                        VALUES (?,?,?,?,?,?,?,?,?,?{extra_value},datetime('now'))
-                        ON CONFLICT({id_field}) DO UPDATE SET
-                            name=excluded.name, brand=excluded.brand, size=excluded.size,
-                            price=excluded.price, was_price=excluded.was_price, unit_price=excluded.unit_price,
-                            unit_measure=excluded.unit_measure, price_basis=excluded.price_basis, category=excluded.category{extra_update}, updated_at=excluded.updated_at""",
-                        (p[id_field], p["name"], p["brand"], p["size"], p["price"], p["was_price"],
-                         p["unit_price"], p["unit_measure"], json.dumps(p.get("price_basis") or {}), category) +
-                        ((json.dumps(p.get("classification") or {}, ensure_ascii=False),) if classification else ()))
-                    # Append-only -- this is what the price-history graph and
-                    # fake-special checks actually read from. The row above
-                    # only ever holds the latest snapshot for fast matching.
-                    db.execute(f"""INSERT INTO {history_table}
-                            ({id_field}, price, was_price, unit_price, unit_measure, price_basis, checked_at)
-                        VALUES (?,?,?,?,?,?,datetime('now'))""",
-                        (p[id_field], p["price"], p["was_price"], p["unit_price"], p["unit_measure"], json.dumps(p.get("price_basis") or {})))
-                    total_written += 1
-                finished = page * page_size >= total or len(products) < 10
-                db.execute(f"""INSERT INTO {progress_table}(category, next_page, done) VALUES(?,?,?)
-                    ON CONFLICT(category) DO UPDATE SET next_page=excluded.next_page, done=excluded.done""",
-                    (category, page + 1, int(finished)))
+                # Left unfinished, so the next run asks again. That run takes
+                # an empty answer at its word, so a category the store really
+                # has dropped doesn't hold up every pass from then on.
+                db.execute(f"""INSERT INTO {progress_table}(category, next_page, done, products, last_products) VALUES(?,1,0,0,0)
+                    ON CONFLICT(category) DO UPDATE SET next_page=1, done=0, products=0, last_products=0""", (category,))
                 db.commit()
-                log(f"{category} page {page}: {len(products)} products ({total} total in category)")
-                if finished:
-                    break
-                page += 1
-        return {"categories": len(categories), "products": total_written, "blocked": False}
-    finally:
-        pass
+                suspect.append(category)
+                break
+            misses = 0
+            if not products:
+                # Run out of results after some pages -- the normal end.
+                db.execute(f"""INSERT INTO {progress_table}(category, next_page, done, products, last_products) VALUES(?,?,1,?,?)
+                    ON CONFLICT(category) DO UPDATE SET next_page=excluded.next_page, done=1,
+                        products=excluded.products, last_products=excluded.last_products""", (category, page, seen, seen))
+                db.commit()
+                break
+            for p in products:
+                if catalogue_table == 'aldi_catalogue':
+                    from app.pricing.stores import aldi_classification
+                    p = dict(p, classification=aldi_classification(category))
+                # Whatever a store's adapter sends, only a real discount
+                # is kept as a was price in the snapshot or the history.
+                p = dict(p, was_price=discount_was_price(p["price"], p["was_price"]))
+                db.execute(f"""INSERT INTO {catalogue_table}
+                        ({id_field}, name, brand, size, price, was_price, unit_price, unit_measure, price_basis, category{extra_column}, updated_at)
+                    VALUES (?,?,?,?,?,?,?,?,?,?{extra_value},datetime('now'))
+                    ON CONFLICT({id_field}) DO UPDATE SET
+                        name=excluded.name, brand=excluded.brand, size=excluded.size,
+                        price=excluded.price, was_price=excluded.was_price, unit_price=excluded.unit_price,
+                        unit_measure=excluded.unit_measure, price_basis=excluded.price_basis, category=excluded.category{extra_update}, updated_at=excluded.updated_at""",
+                    (p[id_field], p["name"], p["brand"], p["size"], p["price"], p["was_price"],
+                     p["unit_price"], p["unit_measure"], json.dumps(p.get("price_basis") or {}), category) +
+                    ((json.dumps(p.get("classification") or {}, ensure_ascii=False),) if classification else ()))
+                # Append-only -- this is what the price-history graph and
+                # fake-special checks actually read from. The row above
+                # only ever holds the latest snapshot for fast matching.
+                db.execute(f"""INSERT INTO {history_table}
+                        ({id_field}, price, was_price, unit_price, unit_measure, price_basis, checked_at)
+                    VALUES (?,?,?,?,?,?,datetime('now'))""",
+                    (p[id_field], p["price"], p["was_price"], p["unit_price"], p["unit_measure"], json.dumps(p.get("price_basis") or {})))
+                total_written += 1
+            seen += len(products)
+            # The page that comes back short is the last one, whatever size
+            # the store's pages have drifted to; so is the page that brings
+            # the count up to the total the store reports.
+            finished = len(products) < page_size or bool(total) and seen >= total
+            if len(products) < page_size and total and seen < total:
+                log(f"{category} page {page} came back short with {seen} of {total} seen -- "
+                    f"taking it as the last page; the store's page size may have changed")
+            db.execute(f"""INSERT INTO {progress_table}(category, next_page, done, products, last_products) VALUES(?,?,?,?,?)
+                ON CONFLICT(category) DO UPDATE SET next_page=excluded.next_page, done=excluded.done,
+                    products=excluded.products, last_products=COALESCE(excluded.last_products, last_products)""",
+                (category, page + 1, int(finished), seen, seen if finished else None))
+            db.execute("UPDATE crawl_passes SET products=products+? WHERE store=?", (len(products), store))
+            db.commit()
+            log(f"{category} page {page}: {len(products)} products ({total} total in category)")
+            if finished:
+                break
+            page += 1
+    result = {"categories": len(categories), "products": total_written, "blocked": False,
+              "suspect": suspect, "complete": not suspect}
+    if result["complete"]:
+        result.update(_finish_pass(db, store, log))
+    return result
+
+
+def _finish_pass(db, store, log):
+    """Compare a complete pass's product count with the last good pass's."""
+    row = db.execute("SELECT started_at, products, last_products FROM crawl_passes WHERE store=?", (store,)).fetchone()
+    if not row or row["started_at"] is None:
+        return {"pass_products": None, "previous_pass_products": None, "collapsed": False}
+    count, previous = row["products"], row["last_products"]
+    collapsed = bool(previous) and count < previous * COLLAPSE_RATIO
+    if collapsed:
+        # Kept out of the baseline, so the next pass is still judged against
+        # the last one that looked right.
+        log(f"this pass saw {count} products, under {COLLAPSE_RATIO:.0%} of the {previous} "
+            f"the last good pass saw -- treating it as a failed crawl")
+    else:
+        db.execute("UPDATE crawl_passes SET last_products=? WHERE store=?", (count, store))
+        db.commit()
+    return {"pass_products": count, "previous_pass_products": previous, "collapsed": collapsed}
 
 
 def main(store, crawl, connect=None):
     """Run one store's crawl from its script. Returns the exit status: 0 for
-    a finished pass, 1 when a block stopped it short, so systemd records that
-    run as failed instead of looking just like a good one."""
+    a finished pass, 1 when a block stopped it short, a category came back
+    empty unexpectedly, or the pass saw far fewer products than the last one,
+    so systemd records that run as failed instead of looking like a good one."""
     from app import db as database
     if connect is None:
         database.init_db()
@@ -118,10 +188,21 @@ def main(store, crawl, connect=None):
         result = crawl(db)
     finally:
         db.close()
-    name = STORE_NAMES[store]
+    print(f"{STORE_NAMES[store]} catalogue crawl: {result['products']} new/updated products this run, {outcome(result)}")
+    return 0 if succeeded(result) else 1
+
+
+def succeeded(result):
+    return result["complete"] and not result["blocked"] and not result.get("collapsed")
+
+
+def outcome(result):
+    notes = []
     if result["blocked"]:
-        print(f"{name} catalogue crawl: {result['products']} new/updated products this run, "
-              "hit a block, will resume next run")
-        return 1
-    print(f"{name} catalogue crawl: {result['products']} new/updated products this run, finished a full pass")
-    return 0
+        notes.append("hit a block, will resume next run")
+    if result["suspect"]:
+        notes.append(f"came back empty for {', '.join(result['suspect'])} unexpectedly, will try again next run")
+    if result.get("collapsed"):
+        notes.append(f"finished a pass but saw only {result['pass_products']} products against "
+                     f"{result['previous_pass_products']} last time, so it doesn't count")
+    return "; ".join(notes) or "finished a full pass"

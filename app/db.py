@@ -153,10 +153,15 @@ CREATE INDEX IF NOT EXISTS coles_catalogue_history_latest ON coles_catalogue_his
 -- Coles' soft rate limit doesn't clear inside one run, so a crawl needs to
 -- pick up next time where this one got cut off, not restart from scratch
 -- and burn the same five pages for nothing.
+-- products counts this pass's results so far; last_products is what the
+-- category held the last time it finished, so a category that suddenly
+-- comes back empty can be told apart from one that has simply run out.
 CREATE TABLE IF NOT EXISTS coles_crawl_progress (
     category TEXT PRIMARY KEY,
     next_page INTEGER NOT NULL DEFAULT 1,
-    done INTEGER NOT NULL DEFAULT 0
+    done INTEGER NOT NULL DEFAULT 0,
+    products INTEGER NOT NULL DEFAULT 0,
+    last_products INTEGER
 );
 
 -- Same idea as the three Coles tables above, for Woolworths. Their search
@@ -194,7 +199,9 @@ CREATE INDEX IF NOT EXISTS woolworths_catalogue_history_latest ON woolworths_cat
 CREATE TABLE IF NOT EXISTS woolworths_crawl_progress (
     category TEXT PRIMARY KEY,
     next_page INTEGER NOT NULL DEFAULT 1,
-    done INTEGER NOT NULL DEFAULT 0
+    done INTEGER NOT NULL DEFAULT 0,
+    products INTEGER NOT NULL DEFAULT 0,
+    last_products INTEGER
 );
 
 -- Same idea again for Aldi. Aldi's own category pages already render
@@ -232,7 +239,9 @@ CREATE INDEX IF NOT EXISTS aldi_catalogue_history_latest ON aldi_catalogue_histo
 CREATE TABLE IF NOT EXISTS aldi_crawl_progress (
     category TEXT PRIMARY KEY,
     next_page INTEGER NOT NULL DEFAULT 1,
-    done INTEGER NOT NULL DEFAULT 0
+    done INTEGER NOT NULL DEFAULT 0,
+    products INTEGER NOT NULL DEFAULT 0,
+    last_products INTEGER
 );
 
 CREATE TABLE IF NOT EXISTS aldi_special_offers (
@@ -275,7 +284,20 @@ CREATE INDEX IF NOT EXISTS iga_catalogue_history_latest ON iga_catalogue_history
 CREATE TABLE IF NOT EXISTS iga_crawl_progress (
     category TEXT PRIMARY KEY,
     next_page INTEGER NOT NULL DEFAULT 1,
-    done INTEGER NOT NULL DEFAULT 0
+    done INTEGER NOT NULL DEFAULT 0,
+    products INTEGER NOT NULL DEFAULT 0,
+    last_products INTEGER
+);
+
+-- Each store's current catalogue pass: when it began, how many products it
+-- has seen so far, and how many the last good complete pass saw, so a pass
+-- that suddenly finds far fewer is flagged rather than taken as the store's
+-- new range. started_at is NULL while the start of the pass isn't known.
+CREATE TABLE IF NOT EXISTS crawl_passes (
+    store TEXT PRIMARY KEY,
+    started_at TEXT,
+    products INTEGER NOT NULL DEFAULT 0,
+    last_products INTEGER
 );
 
 CREATE TABLE IF NOT EXISTS iga_catalogue_store (
@@ -715,6 +737,21 @@ def init_db():
             conn.execute(f"ALTER TABLE {table} ADD COLUMN price_basis TEXT NOT NULL DEFAULT '{{}}'")
             if table.endswith('_catalogue'):
                 conn.execute(f"DELETE FROM {table.removesuffix('_catalogue')}_crawl_progress")
+    # Progress tables learn how many products each category holds. The last
+    # count starts from what the catalogue already has for the category.
+    for store in ("coles", "woolworths", "aldi", "iga"):
+        progress = f"{store}_crawl_progress"
+        columns = {r["name"] for r in conn.execute(f"PRAGMA table_info({progress})")}
+        if "products" not in columns:
+            conn.execute(f"ALTER TABLE {progress} ADD COLUMN products INTEGER NOT NULL DEFAULT 0")
+        if "last_products" not in columns:
+            conn.execute(f"ALTER TABLE {progress} ADD COLUMN last_products INTEGER")
+    if _first_time(conn, "crawl_progress_counts_v1"):
+        for store in ("coles", "woolworths", "aldi", "iga"):
+            conn.execute(f"""UPDATE {store}_crawl_progress SET last_products=(
+                SELECT NULLIF(COUNT(*), 0) FROM {store}_catalogue c WHERE c.category={store}_crawl_progress.category)
+                WHERE last_products IS NULL""")
+        conn.execute("INSERT INTO schema_migrations(name) VALUES('crawl_progress_counts_v1')")
     # Keep the crawl bucket and every existing row; retailer classifications
     # arrive on the next browse pass, without rebuilding the catalogue.
     for store in ("coles", "woolworths", "iga"):
