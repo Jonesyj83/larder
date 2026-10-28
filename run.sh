@@ -2,6 +2,8 @@
 # sets up a venv the first time, then starts the server.
 # LARDER_HOST / LARDER_PORT to change where it listens, LARDER_DATA to move the data folder.
 set -e
+# keep the database, backups and secret key private to this user
+umask 077
 cd "$(dirname "$0")"
 
 if [ ! -x .venv/bin/python ]; then

@@ -7,6 +7,8 @@
 # name of a systemd service if you run it that way instead of run.sh directly
 # (e.g. LARDER_SERVICE=larder ./update.sh) and this will restart that instead.
 set -e
+# keep the database, backups and secret key private to this user
+umask 077
 cd "$(dirname "$0")"
 
 DATA_DIR="${LARDER_DATA:-$(pwd)/data}"

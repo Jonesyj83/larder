@@ -1,6 +1,8 @@
 """What ends up on disk: leftover credentials and file permissions.
 Scratch directories only."""
+import os
 import sqlite3
+import stat
 import tempfile
 import unittest
 from pathlib import Path
@@ -8,7 +10,8 @@ from unittest.mock import patch
 
 from app import db as database
 
-OLD_KEY = 'sk-test-' + 'x' * 43
+ROOT = Path(__file__).resolve().parents[1]
+OLD_KEY ='sk-test-' + 'x' * 43
 
 
 class SuggestionTables(unittest.TestCase):
@@ -55,6 +58,63 @@ class SuggestionTables(unittest.TestCase):
                 names = {r[0] for r in db.execute("SELECT name FROM sqlite_master")}
                 db.close()
             self.assertFalse({n for n in names if 'suggestion' in n})
+
+
+class FileModes(unittest.TestCase):
+    def setUp(self):
+        # what a normal login shell hands the service
+        self.old_umask = os.umask(0o022)
+
+    def tearDown(self):
+        os.umask(self.old_umask)
+
+    def mode(self, path):
+        return stat.S_IMODE(os.stat(path).st_mode)
+
+    def test_fresh_database_is_private(self):
+        with tempfile.TemporaryDirectory(prefix='larder-modes-') as d:
+            root = Path(d) / 'data'
+            with patch.multiple(database, DATA_DIR=root, DB_PATH=root / 'larder.db', UPLOAD_DIR=root / 'uploads'):
+                database.init_db()
+                db = database.connect()  # keeps -wal/-shm around while we look
+                db.execute('SELECT 1').fetchone()
+                self.assertEqual(self.mode(root), 0o700)
+                for name in ('larder.db', 'larder.db-wal', 'larder.db-shm'):
+                    self.assertTrue((root / name).exists(), name)
+                    self.assertEqual(self.mode(root / name) & 0o077, 0, name)
+                db.close()
+
+    def test_existing_readable_database_is_tightened(self):
+        with tempfile.TemporaryDirectory(prefix='larder-modes-') as d:
+            root = Path(d)
+            sqlite3.connect(root / 'larder.db').close()
+            os.chmod(root / 'larder.db', 0o644)
+            os.chmod(root, 0o755)
+            with patch.multiple(database, DATA_DIR=root, DB_PATH=root / 'larder.db', UPLOAD_DIR=root / 'uploads'):
+                database.init_db()
+                db = database.connect()
+                db.execute("INSERT INTO locations(name) VALUES('Shed')")
+                db.commit()
+                self.assertEqual(self.mode(root / 'larder.db'), 0o600)
+                self.assertEqual(self.mode(root / 'larder.db-wal'), 0o600)
+                self.assertEqual(self.mode(root), 0o700)
+                db.close()
+
+    def test_someone_elses_file_is_left_alone(self):
+        with tempfile.TemporaryDirectory(prefix='larder-modes-') as d:
+            path = Path(d) / 'larder.db'
+            path.touch(mode=0o644)
+            with patch('os.getuid', return_value=os.getuid() + 1):
+                database._make_private(path, 0o600)
+            self.assertEqual(self.mode(path), 0o644)
+            database._make_private(Path(d) / 'missing.db', 0o600)  # no error for a file that isn't there
+
+    def test_scripts_set_a_private_umask(self):
+        for script in ('run.sh', 'update.sh'):
+            lines = (ROOT / script).read_text().splitlines()
+            self.assertIn('umask 077', lines, script)
+            # before anything that could create a file
+            self.assertLess(lines.index('umask 077'), lines.index('cd "$(dirname "$0")"'), script)
 
 
 if __name__ == '__main__':

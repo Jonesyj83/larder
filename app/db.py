@@ -562,11 +562,31 @@ def drop_suggestion_tables(conn):
     conn.execute("INSERT INTO schema_migrations(name) VALUES('drop_suggestion_tables_v1')")
 
 
+def _make_private(path, mode):
+    # only our own files; anything else (a shared data dir, root-owned
+    # files) is left to whoever set it up that way
+    try:
+        if path.stat().st_uid == os.getuid():
+            path.chmod(mode)
+    except OSError:
+        pass
+
+
+def protect_data_files():
+    """The database holds password hashes and API key hashes, so keep it and the
+    data folder readable by this user only. SQLite creates later -wal/-shm files
+    with the database file's own mode, so fixing it once here covers those too."""
+    _make_private(DATA_DIR, 0o700)
+    for path in (DB_PATH, DB_PATH.with_name(DB_PATH.name + "-wal"), DB_PATH.with_name(DB_PATH.name + "-shm")):
+        _make_private(path, 0o600)
+
+
 def init_db():
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
     conn = connect()
     conn.execute("PRAGMA journal_mode = WAL")
+    protect_data_files()
     # all of it under one write lock: two workers starting at once shouldn't both
     # try to add the same column or seed the same rows
     conn.executescript("BEGIN IMMEDIATE;\n" + SCHEMA)
