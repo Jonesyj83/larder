@@ -99,6 +99,11 @@ document.addEventListener('alpine:init', () => {
 function toast(msg, bad = false) { Alpine.store('toast').show(msg, bad); }
 function oops(e) { toast(e.message || String(e), true); }
 
+// Recipes, the meal plan and the kitchen all add to the Order list.
+function orderListAdded(n) {
+  return n ? 'Added ' + n + (n === 1 ? ' item' : ' items') + ' to the Order list' : 'Already on the Order list';
+}
+
 async function logout() {
   await api('/api/auth/logout', { method: 'POST' });
   location.href = BASE + '/login';

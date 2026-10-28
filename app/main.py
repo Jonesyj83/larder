@@ -130,6 +130,7 @@ PAGES = {
     "/mealplan": ("mealplan.html", "Meal plan"),
     "/memory": ("memory.html", "Memory"),
     "/settings": ("settings.html", "Settings"),
+    "/more": ("more.html", "More"),
 }
 
 

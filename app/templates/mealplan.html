@@ -110,7 +110,7 @@
         </table>
         <template x-for="p in needs.problems"><p class="bad small" x-text="p"></p></template>
         <div class="space-top row">
-          <button class="primary" x-show="needs.items.some(i => i.missing > 0)" @click="needsToShopping()">Put what's short on the shopping list</button>
+          <button class="primary" x-show="needs.items.some(i => i.missing > 0)" @click="needsToShopping()">Put what's short on the Order list</button>
           <button @click="needs = null">Close</button>
         </div>
       </div>
@@ -216,7 +216,7 @@ function planPage() {
     async needsToShopping() {
       try {
         const r = await api('/api/mealplan/shopping?start=' + this.start + '&end=' + addDays(this.start, 6), { method: 'POST' });
-        toast('Added ' + r.added + ' to the shopping list');
+        toast(orderListAdded(r.added));
         this.needs = null;
       } catch (e) { oops(e); }
     },

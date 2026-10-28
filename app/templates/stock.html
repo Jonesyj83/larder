@@ -130,7 +130,7 @@
           <div class="space-top-small row">
             <button class="small" @click="$dispatch('stock-modal', {product_id: s.product_id, mode: 'purchase'})">Purchase</button>
             <button class="small danger" @click="$dispatch('stock-modal', {product_id: s.product_id, mode: 'consume', spoiled: true})">Spoiled</button>
-            <button class="small" @click="toShopping(s)">Add to shopping list</button>
+            <button class="small" @click="toShopping(s)">Add to Order list</button>
           </div>
         </div>
       </div>
@@ -243,7 +243,7 @@ function stockPage() {
       if (!Number.isFinite(amount) || amount <= 0) { toast('Enter an amount above zero'); return; }
       try {
         await api('/api/shopping', { method: 'POST', body: { product_id: s.product_id, amount, unit_id: s.unit_id } });
-        toast(s.name + ' added to the shopping list');
+        toast(s.name + ' added to the Order list');
       } catch (e) { oops(e); }
     },
     async searchProducts() {

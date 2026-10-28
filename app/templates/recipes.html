@@ -77,7 +77,7 @@
           </template>
         </table>
         <div class="space-top row">
-          <button x-show="!current.can_make" @click="toShopping()">Put missing on shopping list</button>
+          <button x-show="!current.can_make" @click="toShopping()">Put missing on the Order list</button>
           <button class="primary" @click="cookOpen = true; cook.leftover = Math.max(0, Math.round((servings - portionFactor()) * 100) / 100) || ''; cook.location_id = ''">Cooked it (take from stock)</button>
           <button @click="planOpen = true">Add to meal plan</button>
           <span class="grow"></span>
@@ -287,7 +287,7 @@ function recipesPage() {
     async toShopping() {
       try {
         const r = await api('/api/recipes/' + this.current.id + '/shopping?servings=' + this.servings, { method: 'POST' });
-        toast('Added ' + r.added + ' to the shopping list' + (r.problems?.length ? '. Check unit conversions: ' + r.problems.join('; ') : ''), !!r.problems?.length);
+        toast(orderListAdded(r.added) + (r.problems?.length ? '. Check unit conversions: ' + r.problems.join('; ') : ''), !!r.problems?.length);
       } catch (e) { oops(e); }
     },
     async doCook() {

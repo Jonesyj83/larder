@@ -136,7 +136,7 @@
             <button class="small" @click="openMove(i)">Add to list</button>
             <div class="store-picker move-picker" x-show="i.moveOpen" @click.outside="i.moveOpen = false" x-cloak @keydown.escape.window="i.moveOpen = false">
               <div x-show="!i.moveStore">
-                <span class="muted small" x-show="!priceLinks(i).length">Match a store product before adding to a shopping list.</span>
+                <span class="muted small" x-show="!priceLinks(i).length">Match a store product before moving this to a shop list.</span>
                 <template x-for="link in priceLinks(i)" :key="link.store">
                   <button type="button" class="small picker-result" @click="moveItem(i, {store: link.store})" x-text="[storeName(link.store), productTitle(link.store_name), offerSize(link), offerPrice(link)].filter(Boolean).join(' · ')"></button>
                 </template>

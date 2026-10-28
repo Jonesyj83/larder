@@ -208,9 +208,11 @@ async def check():
         async with client(headers=page) as odd:
             r = await odd.post('/api/auth/login', json={'username': '<img src=x onerror=alert(1)>', 'password': 'xss-password'})
             assert r.status_code == 200, r.text
-            for path in ('/', '/settings', '/mealplan'):
+            for path in ('/', '/settings', '/mealplan', '/more'):
                 html = (await odd.get(path)).text
-                assert '<img src=x' not in html and '&lt;img src=x onerror=alert(1)&gt;' in html, path
+                assert '<img src=x' not in html, path
+            # the More page is where the signed-in name is shown
+            assert '&lt;img src=x onerror=alert(1)&gt;' in (await odd.get('/more')).text
         assert (await admin.post('/api/users', json={'username': 'bad\nname', 'password': 'xxxxxxxx'})).status_code == 400
 
         # --- changing a password ends the other sessions ---

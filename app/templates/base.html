@@ -17,43 +17,25 @@ window.USER_PREFS = {date_format: {{ (user.date_format | default('DD/MM/YYYY')) 
 <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.14.1/dist/cdn.min.js"></script>
 </head>
 <body>
+{% from '_icons.html' import icon %}
 {% if user %}
 {% set here = request.url.path %}
-{% set memory_kind = (request|attr('query_params')|default({})).get('kind') %}
+{% set section = 'kitchen' if here in (base_path + '/', base_path, '/') else
+                 'shop' if here == base_path + '/lists' else
+                 'scan' if here == base_path + '/scan' else
+                 'meals' if here.startswith(base_path + '/recipes') else 'more' %}
 <header class="topbar">
-  <a class="brand" href="{{ base_path }}/">Larder<small>The household kitchen</small></a>
-  <nav aria-label="Main navigation">
-  <a class="nav {{ 'on' if here == base_path + '/' or here == base_path }}" aria-current="{{ 'page' if here == base_path + '/' or here == base_path else 'false' }}" href="{{ base_path }}/">Stock</a>
-  <a class="nav {{ 'on' if here == base_path + '/expiring' }}" aria-current="{{ 'page' if here == base_path + '/expiring' else 'false' }}" href="{{ base_path }}/expiring">Use by</a>
-  <a class="nav {{ 'on' if here == base_path + '/scan' }}" aria-current="{{ 'page' if here == base_path + '/scan' else 'false' }}" href="{{ base_path }}/scan">Scan</a>
-  <a class="nav {{ 'on' if here == base_path + '/shopping' }}" aria-current="{{ 'page' if here == base_path + '/shopping' else 'false' }}" href="{{ base_path }}/shopping">Order list</a>
-  <a class="nav {{ 'on' if here == base_path + '/specials' }}" aria-current="{{ 'page' if here == base_path + '/specials' else 'false' }}" href="{{ base_path }}/specials">Specials</a>
-  <a class="nav {{ 'on' if here == base_path + '/lists' }}" aria-current="{{ 'page' if here == base_path + '/lists' else 'false' }}" href="{{ base_path }}/lists">Shopping lists</a>
-  <a class="nav {{ 'on' if here.startswith(base_path + '/recipes') }}" aria-current="{{ 'page' if here.startswith(base_path + '/recipes') else 'false' }}" href="{{ base_path }}/recipes">Recipes</a>
-  <a class="nav {{ 'on' if here == base_path + '/mealplan' }}" aria-current="{{ 'page' if here == base_path + '/mealplan' else 'false' }}" href="{{ base_path }}/mealplan">Meal plan</a>
-  <a class="nav {{ 'on' if here == base_path + '/manage' }}" aria-current="{{ 'page' if here == base_path + '/manage' else 'false' }}" href="{{ base_path }}/manage">Locations &amp; units</a>
-  <details class="memory-nav" x-data @click.outside="$el.open = false" @keydown.escape.window="$el.open = false">
-    <summary class="nav {{ 'on' if here == base_path + '/memory' }}">Memory</summary>
-    <div class="memory-links" aria-label="Memory categories">
-      <a class="{{ 'on' if memory_kind == 'like' }}" aria-current="{{ 'page' if memory_kind == 'like' else 'false' }}" href="{{ base_path }}/memory?kind=like">Likes</a>
-      <a class="{{ 'on' if memory_kind == 'dislike' }}" aria-current="{{ 'page' if memory_kind == 'dislike' else 'false' }}" href="{{ base_path }}/memory?kind=dislike">Dislikes</a>
-      <a class="{{ 'on' if memory_kind == 'maybe' }}" aria-current="{{ 'page' if memory_kind == 'maybe' else 'false' }}" href="{{ base_path }}/memory?kind=maybe">Maybes</a>
-      <a class="{{ 'on' if memory_kind == 'condition' }}" aria-current="{{ 'page' if memory_kind == 'condition' else 'false' }}" href="{{ base_path }}/memory?kind=condition">Conditions</a>
-      <a class="{{ 'on' if memory_kind == 'habit' }}" aria-current="{{ 'page' if memory_kind == 'habit' else 'false' }}" href="{{ base_path }}/memory?kind=habit">Habits</a>
-      <a class="{{ 'on' if memory_kind == 'buying_pattern' }}" aria-current="{{ 'page' if memory_kind == 'buying_pattern' else 'false' }}" href="{{ base_path }}/memory?kind=buying_pattern">Buying patterns</a>
-      <a class="{{ 'on' if memory_kind == 'recipe_note' }}" aria-current="{{ 'page' if memory_kind == 'recipe_note' else 'false' }}" href="{{ base_path }}/memory?kind=recipe_note">Recipe notes</a>
-      <a class="{{ 'on' if memory_kind == 'cost_note' }}" aria-current="{{ 'page' if memory_kind == 'cost_note' else 'false' }}" href="{{ base_path }}/memory?kind=cost_note">Cost notes</a>
-    </div>
-  </details>
+  <a class="brand" href="{{ base_path }}/">Larder</a>
+  <nav class="tabbar" aria-label="Main navigation">
+  {% for key, href, label in [('kitchen', '/', 'Kitchen'), ('shop', '/lists', 'Shop'), ('scan', '/scan', 'Scan'), ('meals', '/recipes', 'Meals'), ('more', '/more', 'More')] %}
+    <a class="tab {{ 'on' if section == key }}" href="{{ base_path }}{{ href }}"
+       {%- if section == key %} aria-current="{{ 'page' if here == base_path + href or (key == 'kitchen' and here == base_path) else 'true' }}"{% endif %}>
+      {{- icon(key if key != 'more' else 'menu', 22) }}<span>{{ label }}</span></a>
+  {% endfor %}
   </nav>
-  <div class="account">
-  <span class="account-name">{{ user.username }}</span>
-  <a class="nav {{ 'on' if here == base_path + '/settings' }}" aria-current="{{ 'page' if here == base_path + '/settings' else 'false' }}" href="{{ base_path }}/settings" aria-label="Settings for {{ user.username }}">Settings</a>
-  <a class="nav" href="#" onclick="logout(); return false">Log out</a>
-  </div>
 </header>
 {% endif %}
-<main id="main">
+<main id="main"{% if user %} class="with-tabs"{% endif %}>
 {% block content %}{% endblock %}
 </main>
 <div x-data x-cloak x-show="$store.toast.msg" class="toast" :class="$store.toast.bad && 'bad'"

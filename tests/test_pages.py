@@ -95,27 +95,26 @@ async def check():
                 user={'id': 1, 'username': 'render-test', 'portion_size': 'regular', 'is_admin': True})
             tags = inspect(html)
             assert any(t == 'header' and a.get('class') == 'topbar' for t, a in tags)
-            dropdown = next(a for t, a in tags if t == 'details' and a.get('class') == 'memory-nav')
-            assert 'open' not in dropdown
-            assert dropdown['@click.outside'] == '$el.open = false'
-            memory_summary = next(a for t, a in tags if t == 'summary' and 'nav' in a.get('class', '').split())
-            assert ('on' in memory_summary['class'].split()) == (route == '/memory')
+            assert not any(t == 'details' and 'memory-nav' in a.get('class', '') for t, a in tags)
+            tabs = [a for t, a in tags if t == 'a' and 'tab' in a.get('class', '').split()]
+            assert [a['href'] for a in tabs] == [BASE_PATH + d for d in ('/', '/lists', '/scan', '/recipes', '/more')], tabs
+            expected = route if route in ('/', '/lists', '/scan', '/recipes', '/more') else '/more'
+            selected = [a for a in tabs if 'on' in a.get('class', '').split()]
+            assert len(selected) == 1 and selected[0]['href'] == BASE_PATH + expected, (route, selected)
+            # the tab is the page itself, or the section a page lives under
+            assert selected[0]['aria-current'] == ('page' if route == expected else 'true'), (route, selected)
+            assert [a for a in tabs if 'aria-current' in a] == selected
             links = {a.get('href') for t, a in tags if t == 'a'}
             assert BASE_PATH + '/stock' not in links
-            for destination in ('/', '/expiring', '/scan', '/shopping', '/lists', '/recipes',
-                                '/mealplan', '/manage', '/settings'):
-                assert BASE_PATH + destination in links, (route, destination)
-            for kind in ('like', 'dislike', 'maybe', 'condition', 'habit', 'buying_pattern',
-                         'recipe_note', 'cost_note'):
-                assert BASE_PATH + '/memory?kind=' + kind in links, (route, kind)
-            selected = [a for t, a in tags if t == 'a' and 'on' in a.get('class', '').split()]
-            # Products is reached from Stock; Memory uses a dropdown summary.
-            if route in ('/products', '/memory'):
-                assert selected == [], (route, selected)
-            else:
-                assert len(selected) == 1 and selected[0]['href'] == BASE_PATH + route, (route, selected)
-            current = [a for t, a in tags if t == 'a' and a.get('aria-current') == 'page']
-            assert current == selected, (route, current, selected)
+            if template == 'more.html':
+                for destination in ('/shopping', '/expiring', '/specials', '/mealplan', '/products',
+                                    '/memory', '/manage', '/settings'):
+                    assert BASE_PATH + destination in links, destination
+                assert 'logout()' in html
+            if template == 'memory.html':
+                for kind in ('like', 'dislike', 'maybe', 'condition', 'habit', 'buying_pattern',
+                             'recipe_note', 'cost_note'):
+                    assert BASE_PATH + '/memory?kind=' + kind in links, kind
             if template == 'settings.html':
                 regular = templates.env.get_template(template).render(request=request, title=title,
                     user={'id': 2, 'username': 'member', 'portion_size': 'small', 'is_admin': False})

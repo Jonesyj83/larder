@@ -72,6 +72,7 @@
   --radius-control: 10px;
   --radius-panel: 14px;
 
+  --tabbar-h: 64px;
   --shadow-float: 0 14px 36px rgba(0, 0, 0, .5), 0 2px 6px rgba(0, 0, 0, .35);
 }
 
@@ -146,27 +147,44 @@ main { max-width: 1240px; margin: 0 auto; padding: var(--space-6) var(--space-6)
 .serving-input { width: 6rem; }
 .short-textarea { min-height: 3rem; }
 
-/* ---------- top navigation ---------- */
+/* ---------- navigation ----------
+   Five places. A single row along the top on wider screens; on a phone the
+   same links become a bar along the bottom, in reach of a thumb. The current
+   place gets a short accent bar, nothing more. */
 
-.topbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-4) var(--space-6); padding: var(--space-3) var(--space-6); background: var(--bg); border-bottom: 1px solid var(--line); }
+.topbar { display: flex; align-items: center; gap: var(--space-8); padding: 0 var(--space-6); background: var(--bg); border-bottom: 1px solid var(--line); }
 .topbar .brand { color: var(--text); text-decoration: none; font-size: var(--t-title); font-weight: 800; letter-spacing: -.02em; }
-.topbar .brand small { display: none; }
-.topbar nav, .topbar .account { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); }
-.topbar nav { flex: 1; }
-.topbar .account { margin-left: auto; }
-.topbar .nav { position: relative; display: block; min-height: 44px; padding: 11px var(--space-3); color: var(--muted); text-decoration: none; font-size: var(--t-meta); font-weight: 600; white-space: nowrap; border-radius: var(--radius-control); }
-.topbar .nav:hover { color: var(--text); background: var(--surface); }
-.topbar .nav.on { color: var(--text); }
-.topbar .nav.on::after { content: ""; position: absolute; left: var(--space-3); right: var(--space-3); bottom: 4px; height: 3px; border-radius: 3px; background: var(--accent); }
-.account-name { padding: var(--space-2) var(--space-3); font-size: var(--t-meta); color: var(--muted); overflow-wrap: anywhere; }
-.memory-nav { position: relative; }
-.memory-nav > summary { list-style: none; }
-.memory-nav > summary::-webkit-details-marker { display: none; }
-.memory-nav > summary::after { content: " ▾"; }
-.memory-links { position: absolute; top: 100%; right: 0; z-index: 30; width: 12rem; padding: var(--space-2); background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-control); }
-.memory-links a { display: block; padding: var(--space-2) var(--space-3); min-height: 40px; border-radius: var(--radius-small); color: var(--muted); text-decoration: none; font-size: var(--t-meta); }
-.memory-links a:hover { background: var(--raised); color: var(--text); }
-.memory-links a.on { color: var(--text); font-weight: 700; }
+.tabbar { display: flex; gap: var(--space-1); }
+.tab { position: relative; display: flex; align-items: center; gap: var(--space-2); min-height: 60px; padding: 0 var(--space-3); color: var(--muted); text-decoration: none; font-size: var(--t-meta); font-weight: 700; }
+.tab:hover { color: var(--text); }
+.tab.on { color: var(--text); }
+.tab.on::after { content: ""; position: absolute; left: var(--space-3); right: var(--space-3); bottom: -1px; height: 3px; border-radius: 3px 3px 0 0; background: var(--accent); }
+
+@media (max-width: 740px) {
+  .topbar { padding: 0; border: 0; }
+  .topbar .brand { display: none; }
+  .tabbar { position: fixed; z-index: 35; left: 0; right: 0; bottom: 0; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 0; padding-bottom: env(safe-area-inset-bottom); background: var(--bg); border-top: 1px solid var(--line); }
+  .tab { flex-direction: column; justify-content: center; gap: 3px; min-height: var(--tabbar-h); padding: var(--space-1) 0; }
+  .tab.on::after { top: -1px; bottom: auto; left: 30%; right: 30%; border-radius: 0 0 3px 3px; }
+  main.with-tabs { padding-bottom: calc(var(--tabbar-h) + env(safe-area-inset-bottom) + var(--space-8)); }
+  .with-tabs ~ .toast { bottom: calc(var(--tabbar-h) + env(safe-area-inset-bottom) + var(--space-3)); }
+}
+
+/* the More page: one plain list */
+.link-list { display: grid; border-top: 1px solid var(--line); max-width: 720px; }
+.link-row { display: flex; align-items: center; gap: var(--space-3); min-height: 72px; padding: var(--space-3) var(--space-1); color: var(--text); text-decoration: none; border-bottom: 1px solid var(--rule); }
+.link-row b { display: block; font-size: var(--t-title); }
+.link-row .link-hint { display: block; color: var(--muted); font-size: var(--t-meta); }
+.link-row .icon { color: var(--faint); }
+.link-row:hover { background: var(--surface); }
+.signed-in { max-width: 720px; margin-top: var(--space-8); }
+
+/* a row of choices that scrolls sideways rather than wrapping */
+.scroll-tabs { display: flex; gap: var(--space-1); overflow-x: auto; margin: 0 0 var(--space-4); border-bottom: 1px solid var(--line); scrollbar-width: none; }
+.scroll-tabs::-webkit-scrollbar { display: none; }
+.scroll-tabs > a, .scroll-tabs > button { flex: 0 0 auto; display: flex; align-items: center; min-height: 48px; padding: 0 var(--space-3); color: var(--muted); font-size: var(--t-meta); font-weight: 700; text-decoration: none; white-space: nowrap; border: 0; border-radius: 0; border-bottom: 3px solid transparent; background: none; }
+.scroll-tabs > a:hover, .scroll-tabs > button:hover:not(:disabled) { color: var(--text); background: none; }
+.scroll-tabs > .on { color: var(--text); border-bottom-color: var(--text); }
 
 /* ---------- form controls ---------- */
 
@@ -285,7 +303,7 @@ ol.instructions { margin: 0; padding-left: var(--space-6); }
 
 /* ---------- overlays: the only things allowed a shadow ---------- */
 
-.modal, .toast, .store-picker, .meal-menu, .memory-links { box-shadow: var(--shadow-float); }
+.modal, .toast, .store-picker, .meal-menu { box-shadow: var(--shadow-float); }
 
 .modal-bg { position: fixed; inset: 0; background: rgba(8, 11, 15, .78); display: flex; align-items: flex-start; justify-content: center; padding: var(--space-8) var(--space-2); overflow-y: auto; z-index: 40; }
 .modal { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-panel); padding: var(--space-6); width: 100%; max-width: 680px; }
@@ -608,10 +626,6 @@ ol.instructions { margin: 0; padding-left: var(--space-6); }
 @media (max-width: 1050px) and (min-width: 801px) { .week { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
 @media (max-width: 800px) { .week { grid-template-columns: 1fr; } }
 @media (max-width: 740px) {
-  .topbar { padding: var(--space-3); gap: var(--space-3); }
-  .topbar nav { order: 3; flex-basis: 100%; }
-  .topbar .nav { padding-inline: var(--space-2); }
-  .account-name { display: none; }
   .stock-quantity { padding-right: 0; }
   .stock-details .store-chips { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }

@@ -1,0 +1,30 @@
+{% from '_icons.html' import icon %}
+{% extends "base.html" %}
+{% block content %}
+<div class="more-page">
+  <div class="page-head"><h1>More</h1></div>
+
+  <nav class="link-list" aria-label="Everything else">
+    {% for href, label, hint in [
+      ('/shopping', 'Order list', 'Compare prices across the stores before you shop'),
+      ('/expiring', 'Use by', 'Everything with a date, soonest first'),
+      ('/specials', 'Specials', 'What each store has reduced this week'),
+      ('/mealplan', 'Meal plan', 'The week ahead and what it needs'),
+      ('/products', 'Products', 'Every food you keep track of'),
+      ('/memory', 'Memory', 'Likes, dislikes, habits and notes'),
+      ('/manage', 'Locations & units', 'Where things are kept and how they are counted'),
+      ('/settings', 'Settings', 'Your preferences, stores and API keys'),
+    ] %}
+    <a class="link-row" href="{{ base_path }}{{ href }}">
+      <span class="grow"><b>{{ label }}</b><span class="link-hint">{{ hint }}</span></span>
+      {{ icon('chevron-right') }}
+    </a>
+    {% endfor %}
+  </nav>
+
+  <div class="signed-in row">
+    <span class="grow muted">Signed in as <b class="signed-in-name">{{ user.username }}</b></span>
+    <button type="button" onclick="logout()">Log out</button>
+  </div>
+</div>
+{% endblock %}
