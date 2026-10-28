@@ -1,0 +1,10 @@
+[Unit]
+Description=Back up the Larder database every night, after the price refresh
+
+[Timer]
+OnCalendar=*-*-* 04:00:00 Australia/Perth
+RandomizedDelaySec=10m
+Persistent=true
+
+[Install]
+WantedBy=timers.target

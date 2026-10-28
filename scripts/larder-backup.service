@@ -1,0 +1,14 @@
+# Adjust WorkingDirectory below if this isn't cloned to this exact path.
+[Unit]
+Description=Larder nightly database backup
+# if the price refresh is still going when the timer fires, wait for it
+After=larder-price-refresh.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/home/jonesy/larder
+Environment=PYTHONUNBUFFERED=1
+UMask=0077
+ExecStart=/home/jonesy/larder/.venv/bin/python scripts/backup_db.py
+StandardOutput=append:/home/jonesy/larder/data/backup.log
+StandardError=append:/home/jonesy/larder/data/backup.log
