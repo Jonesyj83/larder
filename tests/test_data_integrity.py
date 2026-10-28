@@ -5,7 +5,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from fastapi import HTTPException
+from fastapi import FastAPI, HTTPException
+from httpx import ASGITransport, AsyncClient
 
 from app import db as database
 from app.db import SCHEMA
@@ -320,6 +321,70 @@ class QuickAddsCountInPieces(unittest.TestCase):
                                                 'ingredients': [{'name': 'Lemons', 'amount': 3, 'unit': 'each'}]})
         lemon = reviewed['ingredients'][0]
         self.assertEqual((lemon['unit_id'], lemon['short'], lemon['note']), (2, 3, ''))
+
+
+class OverHttp(unittest.IsolatedAsyncioTestCase):
+    """A throwaway database behind the real routers, so an unhandled error
+    shows up as the 500 a browser would get."""
+    routers = ()
+
+    async def asyncSetUp(self):
+        from app.auth import current_user
+        self.dir = tempfile.TemporaryDirectory(prefix='larder-http-')
+        root = Path(self.dir.name)
+        self.paths = patch.multiple(database, DATA_DIR=root, DB_PATH=root / 'larder.db', UPLOAD_DIR=root / 'uploads')
+        self.paths.start()
+        database.init_db()
+        db = database.connect()
+        db.execute("INSERT INTO users(id,username,password_hash) VALUES(1,'test','unused')")
+        db.commit()
+        db.close()
+        app = FastAPI()
+        for router in self.routers:
+            app.include_router(router)
+        app.dependency_overrides[current_user] = lambda: {'id': 1}
+        self.client = AsyncClient(transport=ASGITransport(app=app, raise_app_exceptions=False),
+                                  base_url='http://test')
+
+    async def asyncTearDown(self):
+        await self.client.aclose()
+        self.paths.stop()
+        self.dir.cleanup()
+
+    def query(self, sql, args=()):
+        db = database.connect()
+        try:
+            return [tuple(r) for r in db.execute(sql, args)]
+        finally:
+            db.close()
+
+
+class StoreMatchProduct(OverHttp):
+    from app.routes.shopping import router as shopping_router
+    routers = (shopping_router,)
+
+    async def test_unknown_product_is_a_bad_request(self):
+        before = self.query('SELECT COUNT(*) FROM products')
+        r = await self.client.post('/api/shopping', json={
+            'name': 'Milk', 'product_id': 9999,
+            'store_match': {'store': 'woolworths', 'store_item_id': '123', 'store_name': 'Milk 2L', 'price': 3.1}})
+        self.assertEqual(r.status_code, 400, r.text)
+        self.assertEqual(r.json()['detail'], 'Product not found')
+        self.assertEqual(self.query('SELECT COUNT(*) FROM shopping_list'), [(0,)])
+        self.assertEqual(self.query('SELECT COUNT(*) FROM product_store_links'), [(0,)])
+        self.assertEqual(self.query('SELECT COUNT(*) FROM products'), before)
+
+    async def test_known_product_still_adds(self):
+        piece = self.query("SELECT id FROM units WHERE name='piece'")[0][0]
+        db = database.connect()
+        pid = db.execute("INSERT INTO products(name,unit_id) VALUES('Milk',?)", (piece,)).lastrowid
+        db.commit()
+        db.close()
+        r = await self.client.post('/api/shopping', json={
+            'name': 'Milk', 'product_id': pid,
+            'store_match': {'store': 'woolworths', 'store_item_id': '123', 'store_name': 'Milk 2L', 'price': 3.1}})
+        self.assertEqual(r.status_code, 201, r.text)
+        self.assertEqual(self.query('SELECT product_id FROM shopping_list'), [(pid,)])
 
 
 if __name__ == '__main__':

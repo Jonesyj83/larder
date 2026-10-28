@@ -43,9 +43,10 @@ def check_store(store):
         raise HTTPException(404, "Unknown store")
 
 
-def check_product(db, product_id):
+def check_product(db, product_id, status=404):
+    """status is 400 when the id came in a request body rather than the path."""
     if not db.execute("SELECT 1 FROM products WHERE id=?", (product_id,)).fetchone():
-        raise HTTPException(404, "Product not found")
+        raise HTTPException(status, "Product not found")
 
 
 @router.get("/stores")

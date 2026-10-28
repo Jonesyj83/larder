@@ -12,7 +12,7 @@ from .. import stock as st
 from ..auth import current_user
 from ..db import begin, get_db, row, rows
 from .stock import MAX_AMOUNT, DatedInput
-from .pricing import LinkIn, check_store
+from .pricing import LinkIn, check_product, check_store
 
 router = APIRouter(prefix="/api/shopping", tags=["shopping list"])
 
@@ -270,7 +270,9 @@ def add(data: ItemIn, db=Depends(get_db), user=Depends(current_user), list_id: O
             raise HTTPException(400, "Need an item name and store product")
         if not db.execute("SELECT 1 FROM store_settings WHERE store=? AND enabled=1", (match.store,)).fetchone():
             raise HTTPException(400, "Store is not enabled")
-        if not product_id:
+        if product_id:
+            check_product(db, product_id, 400)
+        else:
             found = db.execute("SELECT id FROM products WHERE name=? COLLATE NOCASE", (data.name.strip(),)).fetchone()
             if found:
                 product_id = found['id']
