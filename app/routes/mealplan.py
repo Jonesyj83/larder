@@ -137,6 +137,9 @@ def review_cook_recipe(db, parsed, wanted=None):
     for u in rows(db.execute('SELECT * FROM units')):
         for name in (u['name'],u['name_plural']):
             if name: units[name.casefold()] = u['id']
+    # things counted one by one are in pieces, however the recipe words it
+    if 'piece' in units:
+        units.setdefault('each', units['piece'])
     products = rows(db.execute('SELECT * FROM products'))
     stock_units = {u['id']: u for u in rows(db.execute('SELECT * FROM units'))}
     ingredients = []

@@ -13,6 +13,16 @@ def purchase_history(db, product_id):
         ORDER BY at, id""", (product_id,)))
 
 
+def default_count_unit(db):
+    """The unit for things counted one by one. Everything quick-added uses this
+    one, so a recipe and a product never end up counting in two units that
+    don't convert to each other."""
+    unit = db.execute("SELECT id FROM units WHERE name = 'piece' ORDER BY id LIMIT 1").fetchone()
+    if unit:
+        return unit[0]
+    return db.execute("INSERT INTO units(name, name_plural) VALUES('piece', 'pieces')").lastrowid
+
+
 def get_product(db, product_id):
     p = row(db.execute("SELECT * FROM products WHERE id = ?", (product_id,)))
     if not p:

@@ -10,7 +10,7 @@ from fastapi import HTTPException
 from app import db as database
 from app.db import SCHEMA
 from app.routes.core import LocationIn, add_location, delete_location
-from app.routes.mealplan import MealIn, add_meal
+from app.routes.mealplan import MealIn, add_meal, needs, plan_to_shopping, review_cook_recipe
 from app.routes.recipes import RecipeIn, add_recipe, cook, delete_recipe
 
 USER = {'id': 1}
@@ -165,6 +165,161 @@ class DefaultSeeding(unittest.TestCase):
         db = database.connect()
         self.assertEqual(self.names(db, 'locations'), {'Fridge'})
         db.close()
+
+
+def unit_ids(db):
+    return {r['name']: r['id'] for r in db.execute('SELECT id, name FROM units')}
+
+
+class CountUnits(unittest.TestCase):
+    """'each' and 'piece' both counted things, with no conversion between them."""
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory(prefix='larder-count-')
+        root = Path(self.dir.name)
+        self.paths = patch.multiple(database, DATA_DIR=root, DB_PATH=root / 'larder.db', UPLOAD_DIR=root / 'uploads')
+        self.paths.start()
+
+    def tearDown(self):
+        self.paths.stop()
+        self.dir.cleanup()
+
+    def old_install(self, extra=''):
+        """Laid out like a household that has been quick-adding into 'each'."""
+        old = sqlite3.connect(database.DB_PATH)
+        old.row_factory = sqlite3.Row
+        old.execute('PRAGMA foreign_keys=ON')
+        old.executescript(SCHEMA + """
+            INSERT INTO users(id,username,password_hash) VALUES(1,'test','unused');
+            INSERT INTO shopping_lists(id,name,kind) VALUES(1,'Order','order');
+            INSERT INTO units(id,name,name_plural) VALUES(1,'piece','pieces'),(2,'pack','packs'),(3,'g','g'),
+                (4,'kg','kg'),(13,'each','');
+            INSERT INTO unit_conversions(from_unit_id,to_unit_id,factor) VALUES(4,3,1000),(2,13,6);
+            INSERT INTO products(id,name,unit_id) VALUES(1,'Apples',13),(2,'Bananas',1),(3,'Flour',3);
+            INSERT INTO products(id,name,unit_id,purchase_unit_id,purchase_factor) VALUES(4,'Eggs',13,2,12),
+                (5,'Lemons',1,13,1);
+            INSERT INTO product_nutrition(product_id,basis_amount,basis_unit,source,nutrients)
+                VALUES(1,1,'each','label','{}');
+            INSERT INTO recipes(id,name,servings) VALUES(1,'Fruit salad',2);
+            INSERT INTO recipe_ingredients(recipe_id,product_id,amount,unit_id) VALUES
+                (1,1,2,1),(1,2,3,13),(1,3,200,3),(1,4,1,13);
+            INSERT INTO meal_plan(day,slot,recipe_id,servings) VALUES('2026-11-02','dinner',1,2);
+            INSERT INTO shopping_list(list_id,product_id,amount,unit_id) VALUES(1,1,4,13),(1,3,500,3);
+            INSERT INTO order_history(product_id,amount,unit_id) VALUES(1,4,13),(3,1,4);
+        """ + extra)
+        old.commit()
+        old.close()
+
+    def test_old_each_rows_move_onto_piece(self):
+        self.old_install()
+        database.init_db()
+        db = database.connect()
+        units = unit_ids(db)
+        piece = units['piece']
+        self.assertNotIn('each', units)
+        self.assertEqual((piece, units['g'], units['pack']), (1, 3, 2))
+        products = {r['name']: dict(r) for r in db.execute('SELECT * FROM products')}
+        self.assertEqual({n: p['unit_id'] for n, p in products.items()},
+                         {'Apples': 1, 'Bananas': 1, 'Flour': 3, 'Eggs': 1, 'Lemons': 1})
+        self.assertEqual((products['Eggs']['purchase_unit_id'], products['Eggs']['purchase_factor']), (2, 12))
+        self.assertEqual((products['Lemons']['purchase_unit_id'], products['Lemons']['purchase_factor']), (None, 1))
+        self.assertEqual(sorted(tuple(r) for r in db.execute('SELECT product_id, unit_id FROM recipe_ingredients')),
+                         [(1, 1), (2, 1), (3, 3), (4, 1)])
+        self.assertEqual(sorted(tuple(r) for r in db.execute('SELECT product_id, unit_id FROM shopping_list')),
+                         [(1, 1), (3, 3)])
+        self.assertEqual(sorted(tuple(r) for r in db.execute('SELECT product_id, unit_id FROM order_history')),
+                         [(1, 1), (3, 4)])
+        self.assertEqual(db.execute('SELECT basis_unit FROM product_nutrition').fetchone()[0], 'piece')
+        self.assertIn((2, 1, 6), {tuple(r) for r in db.execute('SELECT from_unit_id, to_unit_id, factor FROM unit_conversions')})
+        self.assertEqual(db.execute('SELECT COUNT(*) FROM products').fetchone()[0], 5)
+
+        plan = needs('2026-11-02', '2026-11-08', db, USER)
+        self.assertEqual(plan['problems'], [])
+        self.assertEqual({i['name']: i['need'] for i in plan['items']},
+                         {'Apples': 2, 'Bananas': 3, 'Flour': 200, 'Eggs': 1})
+        self.assertEqual(plan_to_shopping('2026-11-02', '2026-11-08', db, USER)['problems'], [])
+        db.close()
+
+        database.init_db()
+        db = database.connect()
+        self.assertEqual(db.execute("SELECT COUNT(*) FROM schema_migrations WHERE name='count_unit_piece_v1'").fetchone()[0], 1)
+        db.close()
+
+    def test_each_alone_is_renamed_to_piece(self):
+        # piece seeded once, then deleted by the household
+        old = sqlite3.connect(database.DB_PATH)
+        old.executescript(SCHEMA + """
+            INSERT INTO schema_migrations(name) VALUES('seed_units_v1');
+            INSERT INTO units(id,name) VALUES(7,'each');
+            INSERT INTO products(id,name,unit_id) VALUES(1,'Apples',7);
+        """)
+        old.commit()
+        old.close()
+        database.init_db()
+        db = database.connect()
+        self.assertEqual(unit_ids(db)['piece'], 7)
+        self.assertNotIn('each', unit_ids(db))
+        self.assertEqual(db.execute('SELECT unit_id FROM products').fetchone()[0], 7)
+        db.close()
+
+    def test_each_kept_with_a_conversion_when_something_still_uses_it(self):
+        self.old_install("""
+            CREATE TRIGGER keep_history BEFORE UPDATE ON order_history BEGIN SELECT RAISE(IGNORE); END;
+        """)
+        database.init_db()
+        db = database.connect()
+        units = unit_ids(db)
+        self.assertEqual(units['each'], 13)
+        self.assertEqual(db.execute('SELECT factor FROM unit_conversions WHERE from_unit_id=13 AND to_unit_id=1').fetchone()[0], 1)
+        self.assertEqual(db.execute('SELECT unit_id FROM products WHERE id=1').fetchone()[0], 1)
+        db.close()
+
+
+class QuickAddsCountInPieces(unittest.TestCase):
+    def setUp(self):
+        self.db = memory_db()
+        self.db.execute("INSERT INTO store_settings(store,enabled) VALUES('woolworths',1)")
+        self.db.commit()
+
+    def tearDown(self):
+        self.db.close()
+
+    def test_new_products_from_the_list_use_piece(self):
+        from app.routes import shopping as shop
+        from app.routes.pricing import LinkIn
+        plain = shop.add(shop.ItemIn(name='Mangoes', amount=2), self.db, USER)
+        matched = shop.add(shop.ItemIn(name='Limes', amount=3, store_match=LinkIn(
+            store='woolworths', store_item_id='77', store_name='Limes', price=0.5)), self.db, USER)
+        loose_list = shop.create_list(shop.ListIn(name='Market'), self.db, USER)['id']
+        loose = shop.add(shop.ItemIn(name='Peaches', amount=4), self.db, USER, list_id=loose_list)
+        made = shop.make_product(loose['id'], None, self.db, USER, list_id=loose_list)['product']
+        piece = unit_ids(self.db)['piece']
+        for product_id in (plain['product_id'], matched['product_id'], made['id']):
+            self.assertEqual(self.db.execute('SELECT unit_id FROM products WHERE id=?', (product_id,)).fetchone()[0], piece)
+        self.assertNotIn('each', unit_ids(self.db))
+
+        recipe = add_recipe(RecipeIn(name='Fruit', servings=1, ingredients=[
+            {'product_id': pid, 'amount': 1, 'unit_id': piece}
+            for pid in (plain['product_id'], matched['product_id'], made['id'])]), self.db, USER)
+        add_meal(MealIn(day='2026-11-02', slot='lunch', recipe_id=recipe['id']), self.db, USER)
+        plan = needs('2026-11-02', '2026-11-02', self.db, USER)
+        self.assertEqual(plan['problems'], [])
+        self.assertEqual(len(plan['items']), 3)
+
+    def test_piece_is_made_if_it_was_deleted(self):
+        from app.stock import default_count_unit
+        self.db.execute("DELETE FROM units WHERE name='piece'")
+        made = default_count_unit(self.db)
+        self.assertEqual(default_count_unit(self.db), made)
+        self.assertEqual(self.db.execute('SELECT name, name_plural FROM units WHERE id=?', (made,)).fetchone()[:],
+                         ('piece', 'pieces'))
+
+    def test_a_recipe_written_in_each_reads_as_pieces(self):
+        self.db.execute('INSERT INTO products(id,name,unit_id) VALUES(1,?,2)', ('Lemons',))
+        reviewed = review_cook_recipe(self.db, {'name': 'Lemonade', 'servings': 2,
+                                                'ingredients': [{'name': 'Lemons', 'amount': 3, 'unit': 'each'}]})
+        lemon = reviewed['ingredients'][0]
+        self.assertEqual((lemon['unit_id'], lemon['short'], lemon['note']), (2, 3, ''))
 
 
 if __name__ == '__main__':

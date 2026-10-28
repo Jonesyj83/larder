@@ -9,6 +9,7 @@ from ..auth import current_user
 from ..db import begin, get_db, row, rows
 from ..pricing import CATALOGUE_STALE_DAYS, fresh_catalogue_sql
 from ..pricing.stores import discount_was_price
+from ..stock import default_count_unit
 from .shopping import add_item, record_source, resolve_list, _match_in_background
 
 router = APIRouter(prefix='/api/specials', tags=['specials'], dependencies=[Depends(current_user)])
@@ -314,9 +315,8 @@ def add_special(data: AddSpecial, db=Depends(get_db), user=Depends(current_user)
             while row(db.execute('SELECT 1 FROM products WHERE name=? COLLATE NOCASE LIMIT 1', (product_name,))):
                 product_name = f"{base_name} {suffix}"
                 suffix += 1
-        unit = row(db.execute("SELECT id FROM units WHERE lower(name)='each' ORDER BY id LIMIT 1"))
-        unit_id = unit['id'] if unit else db.execute("INSERT INTO units(name) VALUES('each')").lastrowid
-        product_id = db.execute("INSERT INTO products(name,unit_id) VALUES(?,?)", (product_name, unit_id)).lastrowid
+        product_id = db.execute("INSERT INTO products(name,unit_id) VALUES(?,?)",
+                                (product_name, default_count_unit(db))).lastrowid
     display_name = offer['name'].strip()
     if size and size.casefold() not in display_name.casefold():
         display_name = f'{display_name} {size}'

@@ -275,9 +275,8 @@ def add(data: ItemIn, db=Depends(get_db), user=Depends(current_user), list_id: O
             if found:
                 product_id = found['id']
             else:
-                unit = db.execute("SELECT id FROM units WHERE lower(name)='each' ORDER BY id LIMIT 1").fetchone()
-                unit_id = unit['id'] if unit else db.execute("INSERT INTO units(name) VALUES('each')").lastrowid
-                product_id = db.execute("INSERT INTO products(name,unit_id) VALUES(?,?)", (data.name.strip(), unit_id)).lastrowid
+                product_id = db.execute("INSERT INTO products(name,unit_id) VALUES(?,?)",
+                                        (data.name.strip(), st.default_count_unit(db))).lastrowid
         link_id = pricing.link_product(db, product_id, match.store, match.store_item_id.strip(),
                                        match.store_name.strip(), user['id'], size=match.size.strip())
         pricing.record_price(db, link_id, match.model_dump())
@@ -289,9 +288,8 @@ def add(data: ItemIn, db=Depends(get_db), user=Depends(current_user), list_id: O
         if found:
             product_id = found['id']
         else:
-            unit = db.execute("SELECT id FROM units WHERE lower(name)='each' ORDER BY id LIMIT 1").fetchone()
-            unit_id = unit['id'] if unit else db.execute("INSERT INTO units(name) VALUES('each')").lastrowid
-            product_id = db.execute("INSERT INTO products(name,unit_id) VALUES(?,?)", (data.name.strip(), unit_id)).lastrowid
+            product_id = db.execute("INSERT INTO products(name,unit_id) VALUES(?,?)",
+                                    (data.name.strip(), st.default_count_unit(db))).lastrowid
     if data.store_match:
         database.ensure_store_lists(db)
         list_id = db.execute("SELECT id FROM shopping_lists WHERE store=?", (data.store_match.store,)).fetchone()['id']
@@ -402,14 +400,7 @@ def make_product(item_id: int, data: MakeProductIn | None = None, db=Depends(get
             unit_id = existing['purchase_unit_id'] or existing['unit_id']
     else:
         if unit_id is None:
-            default_unit = db.execute("""SELECT id FROM units
-                WHERE lower(name) IN ('each','piece','pieces','item','items','unit','count')
-                ORDER BY CASE lower(name) WHEN 'each' THEN 0 WHEN 'piece' THEN 1 ELSE 2 END, id
-                LIMIT 1""").fetchone()
-            if default_unit:
-                unit_id = default_unit['id']
-            else:
-                unit_id = db.execute("INSERT INTO units(name) VALUES('each')").lastrowid
+            unit_id = st.default_count_unit(db)
         cur = db.execute("INSERT INTO products(name,unit_id) VALUES(?,?)", (name, unit_id))
         product_id = cur.lastrowid
     try:

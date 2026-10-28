@@ -622,6 +622,55 @@ def seed_defaults(conn):
         conn.execute("INSERT INTO schema_migrations(name) VALUES('seed_conversions_v1')")
 
 
+def merge_count_units(conn):
+    """Quick adds from the shopping list and specials used to make products in
+    an 'each' unit while everything else counted in 'piece', with no conversion
+    between the two, so a recipe in one dropped out of the shopping needs for a
+    product in the other. Move every 'each' over to 'piece'."""
+    if not _first_time(conn, "count_unit_piece_v1"):
+        return
+    each = conn.execute("SELECT id, name FROM units WHERE name='each'").fetchone()
+    piece = conn.execute("SELECT id, name FROM units WHERE name='piece'").fetchone()
+    if each and not piece:
+        conn.execute("UPDATE units SET name='piece', name_plural='pieces' WHERE id=?", (each["id"],))
+    elif each:
+        each_id, piece_id = each["id"], piece["id"]
+        references = []
+        for (table,) in conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").fetchall():
+            for fk in conn.execute(f"PRAGMA foreign_key_list({table})").fetchall():
+                if fk["table"] == "units" and table != "unit_conversions":
+                    references.append((table, fk["from"]))
+        # counted in one and bought as the other becomes no conversion at all
+        conn.execute("""UPDATE products SET purchase_unit_id=NULL, purchase_factor=1
+            WHERE (unit_id=? AND purchase_unit_id=?) OR (unit_id=? AND purchase_unit_id=?)""",
+            (each_id, piece_id, piece_id, each_id))
+        for table, column in references:
+            conn.execute(f"UPDATE {table} SET {column}=? WHERE {column}=?", (piece_id, each_id))
+        conn.execute("UPDATE product_nutrition SET basis_unit=? WHERE basis_unit=? COLLATE NOCASE",
+                     (piece["name"], each["name"]))
+        for c in conn.execute("SELECT * FROM unit_conversions WHERE from_unit_id=? OR to_unit_id=?",
+                              (each_id, each_id)).fetchall():
+            other = c["to_unit_id"] if c["from_unit_id"] == each_id else c["from_unit_id"]
+            clash = other == piece_id or conn.execute("""SELECT 1 FROM unit_conversions
+                WHERE (from_unit_id=? AND to_unit_id=?) OR (from_unit_id=? AND to_unit_id=?)""",
+                (piece_id, other, other, piece_id)).fetchone()
+            if clash:
+                conn.execute("DELETE FROM unit_conversions WHERE id=?", (c["id"],))
+            else:
+                conn.execute("""UPDATE unit_conversions SET
+                    from_unit_id=CASE WHEN from_unit_id=? THEN ? ELSE from_unit_id END,
+                    to_unit_id=CASE WHEN to_unit_id=? THEN ? ELSE to_unit_id END WHERE id=?""",
+                    (each_id, piece_id, each_id, piece_id, c["id"]))
+        still_used = any(conn.execute(f"SELECT 1 FROM {table} WHERE {column}=? LIMIT 1", (each_id,)).fetchone()
+                         for table, column in references)
+        if still_used:
+            conn.execute("INSERT OR IGNORE INTO unit_conversions(from_unit_id,to_unit_id,factor) VALUES (?,?,1)",
+                         (each_id, piece_id))
+        else:
+            conn.execute("DELETE FROM units WHERE id=?", (each_id,))
+    conn.execute("INSERT INTO schema_migrations(name) VALUES('count_unit_piece_v1')")
+
+
 def _make_private(path, mode):
     # only our own files; anything else (a shared data dir, root-owned
     # files) is left to whoever set it up that way
@@ -778,6 +827,7 @@ def init_db():
     if "cook_event_id" not in {r["name"] for r in conn.execute("PRAGMA table_info(meal_plan)")}:
         conn.execute("ALTER TABLE meal_plan ADD COLUMN cook_event_id INTEGER REFERENCES planned_cooks(id) ON DELETE SET NULL")
     seed_defaults(conn)
+    merge_count_units(conn)
     conn.commit()
     conn.close()
 
