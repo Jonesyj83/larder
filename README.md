@@ -22,13 +22,62 @@ you can add the rest of the house from Settings.
 
 Port and host can be changed with `LARDER_PORT` and `LARDER_HOST`. Everything the app
 stores (database, uploaded pictures, session secret) goes in `data/`, or wherever
-`LARDER_DATA` points. Back that folder up and you've backed up everything.
+`LARDER_DATA` points. Back that folder up and you've backed up everything - but don't
+just copy `larder.db` while the app is running, use the backup script below.
+The database and folder are only readable by the user running the app.
 
 If you'd rather do it by hand:
 
     python3 -m venv .venv
     .venv/bin/pip install -r requirements.txt
     .venv/bin/uvicorn app.main:app --host 0.0.0.0 --port 8000
+
+## Backups
+
+`scripts/backup_db.py` takes a copy of the database. It uses SQLite's own online
+backup instead of copying the file, so it's fine to run while the app or a catalogue
+crawl is writing, and it doesn't miss whatever is still sitting in `larder.db-wal`
+(a plain `cp` does). The copy is then opened again and has to pass
+`PRAGMA integrity_check` and have the same number of products as the database had
+when it was copied. If either check fails the copy is thrown away, the older copies
+are left alone, and the script exits non-zero with the reason.
+
+Copies go in `data/backups/` as `nightly-YYYY-MM-DD.db`, with `secret.key` next to each
+one as `nightly-YYYY-MM-DD.secret.key` (restore without it and everyone has to log in
+again). Set `LARDER_BACKUP_DIR` to put them somewhere else. It keeps the newest 14
+copies plus the Sunday copy for each of the last 8 weeks, and doesn't touch
+`update.sh`'s own `larder-*.db` copies in the same folder. Everything it writes is
+readable by your user only.
+
+To run it every night at 04:00 AWST, after the 03:15 price refresh:
+
+    cp scripts/larder-backup.service scripts/larder-backup.timer ~/.config/systemd/user/
+    systemctl --user daemon-reload
+    systemctl --user enable --now larder-backup.timer
+
+It logs one line per run to `data/backup.log`. Same caveat as the other units about the
+`/home/jonesy/larder` paths. You can also just run `.venv/bin/python scripts/backup_db.py`
+by hand, or from cron (there's an example in the script).
+
+A copy on the same disk is no help when that disk dies. Get the copies off the
+machine: point `LARDER_BACKUP_DIR` at a mounted NAS share, or sync the folder
+somewhere else after the timer has run, e.g.
+
+    rsync -a ~/larder/data/backups/ nas:larder-backups/
+    rclone copy ~/larder/data/backups remote:larder-backups
+
+The folder has the key files and everyone's password hashes in it, so wherever it
+ends up should be somewhere only you can read.
+
+To restore, stop the app, swap the copy in for `larder.db`, clear out the old
+database's `-wal`/`-shm` files so they can't be replayed over the restored one, and
+start it again:
+
+    systemctl --user stop larder          # or stop run.sh however you started it
+    cp data/backups/nightly-2026-10-28.db data/larder.db
+    cp data/backups/nightly-2026-10-28.secret.key data/secret.key
+    rm -f data/larder.db-wal data/larder.db-shm
+    systemctl --user start larder
 
 ## Connecting an AI assistant
 
@@ -111,11 +160,15 @@ circuit-breaker notes in the script's own docstring.
 
     ./update.sh
 
-Backs up the database first (keeps the last 20 backups in `data/backups/`), pulls the
-latest code with `git pull --ff-only` so it never overwrites a local change without
-telling you, then restarts the server - `run.sh` picks up any new Python packages and
-the app applies any new database columns/tables on its own when it starts. Nothing in
-your data gets touched; schema changes are additive, never destructive.
+Backs up the database first, the same way as the nightly backup above (keeps the last
+20 as `data/backups/larder-*.db`), and stops right there without pulling anything if
+that copy fails its checks. Then it pulls the latest code with `git pull --ff-only` so
+it never overwrites a local change without telling you, and restarts the server -
+`run.sh` picks up any new Python packages and the app applies any new database
+columns/tables on its own when it starts. Nothing in your data gets touched; schema
+changes are additive. The one exception is the two leftover tables from the old
+suggestion feature, which get dropped (after blanking the provider key that was
+stored in one of them).
 
 If you run it under systemd instead of calling `run.sh` directly, set `LARDER_SERVICE`
 to your unit's name and `update.sh` will restart that instead:
