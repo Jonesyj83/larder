@@ -436,7 +436,9 @@ CREATE TABLE IF NOT EXISTS meal_plan (
     servings REAL,
     user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
     batch_id INTEGER REFERENCES cooked_batches(id) ON DELETE SET NULL,
-    cook_event_id INTEGER REFERENCES planned_cooks(id) ON DELETE SET NULL
+    cook_event_id INTEGER REFERENCES planned_cooks(id) ON DELETE SET NULL,
+    -- stays set after the batch itself is used up and batch_id clears
+    from_batch INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS meal_plan_day ON meal_plan(day);
 CREATE TABLE IF NOT EXISTS cooked_batches (
@@ -826,6 +828,9 @@ def init_db():
         conn.execute("ALTER TABLE meal_plan ADD COLUMN batch_id INTEGER REFERENCES cooked_batches(id) ON DELETE SET NULL")
     if "cook_event_id" not in {r["name"] for r in conn.execute("PRAGMA table_info(meal_plan)")}:
         conn.execute("ALTER TABLE meal_plan ADD COLUMN cook_event_id INTEGER REFERENCES planned_cooks(id) ON DELETE SET NULL")
+    if "from_batch" not in {r["name"] for r in conn.execute("PRAGMA table_info(meal_plan)")}:
+        conn.execute("ALTER TABLE meal_plan ADD COLUMN from_batch INTEGER NOT NULL DEFAULT 0")
+        conn.execute("UPDATE meal_plan SET from_batch=1 WHERE batch_id IS NOT NULL")
     seed_defaults(conn)
     merge_count_units(conn)
     conn.commit()

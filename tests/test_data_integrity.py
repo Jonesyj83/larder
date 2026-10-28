@@ -450,6 +450,60 @@ class BatchPortions(unittest.TestCase):
         db.close()
 
 
+class StoredMealsInNeeds(unittest.TestCase):
+    def setUp(self):
+        self.db = memory_db()
+        self.db.execute("INSERT INTO locations(id,name,is_freezer) VALUES(1,'Freezer',1)")
+        self.db.commit()
+
+    def tearDown(self):
+        self.db.close()
+
+    def batch(self, portions):
+        batch_id = self.db.execute("""INSERT INTO cooked_batches(code,name,location_id,portions_total,portions_left)
+            VALUES(?,?,1,?,?)""", (f'S{portions}', f'Stew {portions}', portions, portions)).lastrowid
+        self.db.commit()
+        return batch_id
+
+    def test_meals_from_the_freezer_need_nothing_bought(self):
+        from app.routes.mealplan import FromBatchIn, meal_from_batch
+        meal_from_batch(FromBatchIn(day='2026-11-02', slot='dinner', batch_id=self.batch(3)), self.db, USER)
+        # the last portion clears the batch, and the meal still came from it
+        last = meal_from_batch(FromBatchIn(day='2026-11-03', slot='dinner', batch_id=self.batch(1)), self.db, USER)
+        self.assertIsNone(last['meal']['batch_id'])
+        note_only = add_meal(MealIn(day='2026-11-04', slot='dinner', note='Takeaway'), self.db, USER)
+
+        plan = needs('2026-11-02', '2026-11-08', self.db, USER)
+
+        self.assertEqual(plan['items'], [])
+        self.assertEqual([m['id'] for m in plan['unmapped']], [note_only['id']])
+        self.assertEqual(plan_to_shopping('2026-11-02', '2026-11-08', self.db, USER)['added'], 0)
+        self.assertEqual(self.db.execute('SELECT COUNT(*) FROM shopping_list').fetchone()[0], 0)
+
+    def test_older_installs_mark_their_batch_meals(self):
+        with tempfile.TemporaryDirectory(prefix='larder-batchflag-') as d:
+            root = Path(d)
+            old = sqlite3.connect(root / 'larder.db')
+            old.executescript(SCHEMA.replace(',\n    -- stays set after the batch itself is used up and batch_id clears\n'
+                                             '    from_batch INTEGER NOT NULL DEFAULT 0', '') + """
+                INSERT INTO locations(id,name) VALUES(1,'Freezer');
+                INSERT INTO cooked_batches(id,code,name,location_id,portions_total,portions_left) VALUES(1,'B1','Soup',1,4,2);
+                INSERT INTO meal_plan(day,slot,note,batch_id) VALUES('2026-11-02','dinner','Soup',1);
+                INSERT INTO meal_plan(day,slot,note) VALUES('2026-11-03','dinner','Pizza night');
+            """)
+            self.assertNotIn('from_batch', {r[1] for r in old.execute('PRAGMA table_info(meal_plan)')})
+            old.commit()
+            old.close()
+            with patch.multiple(database, DATA_DIR=root, DB_PATH=root / 'larder.db', UPLOAD_DIR=root / 'uploads'):
+                database.init_db()
+                db = database.connect()
+                self.assertEqual([tuple(r) for r in db.execute('SELECT note, from_batch FROM meal_plan ORDER BY id')],
+                                 [('Soup', 1), ('Pizza night', 0)])
+                self.assertEqual([m['note'] for m in needs('2026-11-02', '2026-11-08', db, USER)['unmapped']],
+                                 ['Pizza night'])
+                db.close()
+
+
 class OverHttp(unittest.IsolatedAsyncioTestCase):
     """A throwaway database behind the real routers, so an unhandled error
     shows up as the 500 a browser would get."""

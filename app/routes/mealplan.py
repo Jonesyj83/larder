@@ -380,8 +380,8 @@ def meal_from_batch(data: FromBatchIn, db=Depends(get_db), user=Depends(current_
     b = row(db.execute("SELECT * FROM cooked_batches WHERE id = ?", (data.batch_id,)))
     if not b or b["portions_left"] <= 0:
         raise HTTPException(404, "That stored meal isn't there anymore")
-    cur = db.execute("INSERT INTO meal_plan (day, slot, note, servings, user_id, batch_id) VALUES (?, ?, ?, ?, ?, ?)",
-                     (data.day, data.slot, b["name"], 1, user["id"], b["id"]))
+    cur = db.execute("""INSERT INTO meal_plan (day, slot, note, servings, user_id, batch_id, from_batch)
+                        VALUES (?, ?, ?, ?, ?, ?, 1)""", (data.day, data.slot, b["name"], 1, user["id"], b["id"]))
     # the last bit of a batch, however small, makes the one meal
     left = take_portions(db, b["id"], min(BATCH_PORTION, b["portions_left"]))
     meal = row(db.execute("SELECT * FROM meal_plan WHERE id = ?", (cur.lastrowid,)))
@@ -393,7 +393,7 @@ def needs(start: str, end: str, db=Depends(get_db), user=Depends(current_user)):
     """Add up every ingredient for the planned meals between two dates and compare with stock."""
     _day(start), _day(end)
     meals = rows(db.execute("""
-        SELECT m.id, m.day, m.slot, m.note, m.servings, m.cook_event_id,
+        SELECT m.id, m.day, m.slot, m.note, m.servings, m.cook_event_id, m.batch_id, m.from_batch,
                r.id AS recipe_id, r.name AS recipe, r.servings AS recipe_servings,
                pc.servings AS cook_servings
         FROM meal_plan m LEFT JOIN recipes r ON r.id = m.recipe_id
@@ -402,6 +402,8 @@ def needs(start: str, end: str, db=Depends(get_db), user=Depends(current_user)):
     totals, problems, unmapped = {}, [], []
     processed_cooks = set()
     for m in meals:
+        if m["batch_id"] or m["from_batch"]:
+            continue  # already cooked and stored, nothing to buy
         if m["cook_event_id"]:
             if m["cook_event_id"] in processed_cooks:
                 continue
