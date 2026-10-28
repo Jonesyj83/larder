@@ -153,7 +153,10 @@ Install all four services and timers with:
     systemctl --user enable --now larder-coles-catalogue.timer larder-woolworths-catalogue.timer larder-aldi-catalogue.timer larder-iga-catalogue.timer
 
 The service templates assume the checkout is `/home/jonesy/larder`; adjust
-`WorkingDirectory`, `ExecStart` and log paths if yours differs.
+`WorkingDirectory`, `ExecStart` and log paths if yours differs. Each crawl is
+stopped (and counted as failed) if it's still going after 6 hours for Coles or
+3 hours for the others, so a wedged browser can't hold up every later run; a
+full Coles pass normally takes about 3 hours and Woolworths under 2.
 
 A crawl that gets blocked saves its place and exits with a failure. So a block
 on Wednesday doesn't cost the whole week, each store also has a daily catch-up
