@@ -504,6 +504,54 @@ class StoredMealsInNeeds(unittest.TestCase):
                 db.close()
 
 
+class SpecialPriceHistory(unittest.TestCase):
+    def setUp(self):
+        self.db = memory_db()
+
+    def tearDown(self):
+        self.db.close()
+
+    def checks(self):
+        return [dict(r) for r in self.db.execute('SELECT * FROM store_price_checks ORDER BY id')]
+
+    def test_adding_a_special_again_appends_a_new_price(self):
+        import json
+        from app.routes.specials import AddSpecial, add_special
+        self.db.execute("""INSERT INTO woolworths_catalogue(stockcode,name,size,price,was_price,unit_price,unit_measure,price_basis,updated_at)
+            VALUES(88,'Rump Steak','per kg',24,30,24,'1KG','{"per_kg": 24, "rate_price": true}',datetime('now'))""")
+        self.db.commit()
+        first = add_special(AddSpecial(store='woolworths', offer_id='88'), self.db, USER)
+        self.assertEqual(first['outcome'], 'added')
+
+        # next week's crawl drops it further
+        self.db.execute("""UPDATE woolworths_catalogue SET price=21, unit_price=21,
+            price_basis='{"per_kg": 21, "rate_price": true}' WHERE stockcode=88""")
+        self.db.commit()
+        again = add_special(AddSpecial(store='woolworths', offer_id='88'), self.db, USER)
+        self.assertEqual(again['outcome'], 'already_on_order')
+        # picked again at the same price adds nothing new
+        add_special(AddSpecial(store='woolworths', offer_id='88'), self.db, USER)
+
+        checks = self.checks()
+        self.assertEqual([(c['price'], c['was_price'], c['on_special']) for c in checks], [(24, 30, 1), (21, 30, 1)])
+        self.assertEqual([json.loads(c['price_basis']) for c in checks],
+                         [{'per_kg': 24, 'rate_price': True}, {'per_kg': 21, 'rate_price': True}])
+        self.assertEqual({c['link_id'] for c in checks}, {self.db.execute('SELECT id FROM product_store_links').fetchone()[0]})
+
+    def test_aldi_offers_record_an_empty_basis(self):
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+        from app.routes.specials import AddSpecial, add_special
+        today = datetime.now(ZoneInfo('Australia/Perth')).date().isoformat()
+        self.db.execute("""INSERT INTO aldi_special_offers(offer_id,offer_date,category,item_id,name,price,source_url,fetched_at)
+            VALUES('o1',?,'Grocery','sku-1','Oats',2.5,'https://example.test',datetime('now'))""", (today,))
+        self.db.execute("INSERT INTO products(id,name,unit_id) VALUES(1,'Oats',2)")
+        self.db.execute("INSERT INTO product_store_links(product_id,store,store_item_id,store_name) VALUES(1,'aldi','sku-1','Oats')")
+        self.db.commit()
+        add_special(AddSpecial(store='aldi', offer_id='o1'), self.db, USER)
+        self.assertEqual([(c['price'], c['price_basis'], c['on_special']) for c in self.checks()], [(2.5, '{}', 0)])
+
+
 class OverHttp(unittest.IsolatedAsyncioTestCase):
     """A throwaway database behind the real routers, so an unhandled error
     shows up as the 500 a browser would get."""

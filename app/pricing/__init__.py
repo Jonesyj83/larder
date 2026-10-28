@@ -442,6 +442,17 @@ def _observation(values):
             values.get("unit_price"), values.get("unit_measure") or "", json.dumps(basis, sort_keys=True))
 
 
+def record_new_price(db, link_id, candidate):
+    """Append an observation unless it says the same as the link's latest one.
+    Earlier observations are never changed. Returns whether it was recorded."""
+    latest = db.execute("""SELECT * FROM store_price_checks WHERE link_id=?
+        ORDER BY checked_at DESC,id DESC LIMIT 1""", (link_id,)).fetchone()
+    if latest and _observation(dict(latest)) == _observation(candidate):
+        return False
+    record_price(db, link_id, candidate)
+    return True
+
+
 def catalogue_item(db, store, item_id):
     """A linked product's current catalogue row, with whether it is still listed."""
     if store not in _CATALOGUE_TABLES:

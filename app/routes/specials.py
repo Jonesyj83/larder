@@ -7,8 +7,7 @@ from pydantic import BaseModel, Field
 
 from ..auth import current_user
 from ..db import begin, get_db, row, rows
-from ..pricing import CATALOGUE_STALE_DAYS, fresh_catalogue_sql
-from ..pricing.stores import discount_was_price
+from ..pricing import CATALOGUE_STALE_DAYS, fresh_catalogue_sql, record_new_price
 from ..stock import default_count_unit
 from .shopping import add_item, record_source, resolve_list, _match_in_background
 
@@ -225,7 +224,8 @@ def specials_page(db, store, page=1, page_size=50, q='', category='', deals='gro
     offset = (page - 1) * page_size
     date_fields = 'c.offer_date,c.category,c.fetched_at AS updated_at' if store == 'aldi' else 'NULL AS offer_date,c.category,c.updated_at,c.classification'
     select = f"""SELECT CAST(c.{id_col} AS TEXT) AS offer_id,c.{item_col} AS item_id,c.brand,c.name,c.size,c.price,
-        {'NULL' if store == 'aldi' else 'c.was_price'} AS was_price,c.unit_price,c.unit_measure,{date_fields},
+        {'NULL' if store == 'aldi' else 'c.was_price'} AS was_price,c.unit_price,c.unit_measure,
+        {"'{}'" if store == 'aldi' else 'c.price_basis'} AS price_basis,{date_fields},
         l.product_id
         FROM {table} c LEFT JOIN product_store_links l ON l.store=? AND l.store_item_id=CAST(c.{item_col} AS TEXT)
         WHERE {where}{search} ORDER BY {order} LIMIT ? OFFSET ?"""
@@ -263,6 +263,7 @@ def _special_offer(db, store, offer_id, today=None):
         params.extend((today.isoformat(), (today + timedelta(days=14)).isoformat()))
     rec = row(db.execute(f"""SELECT CAST(c.{id_col} AS TEXT) AS offer_id,c.{item_col} AS item_id,c.brand,c.name,c.size,c.price,
         {'NULL' if store == 'aldi' else 'c.was_price'} AS was_price,c.unit_price,c.unit_measure,
+        {"'{}'" if store == 'aldi' else 'c.price_basis'} AS price_basis,
         {'c.offer_date,c.category,c.fetched_at AS updated_at' if store == 'aldi' else 'NULL AS offer_date,c.category,c.updated_at'},
         l.product_id FROM {table} c LEFT JOIN product_store_links l ON l.store=? AND l.store_item_id=CAST(c.{item_col} AS TEXT)
         WHERE CAST(c.{id_col} AS TEXT)=?{date_filter} LIMIT 1""", [store, *params]))
@@ -347,19 +348,9 @@ def add_special(data: AddSpecial, db=Depends(get_db), user=Depends(current_user)
                                            (already['id'], data.offer_id, data.store)))
         else:
             already_source = None
-        was_price = discount_was_price(offer['price'], offer.get('was_price'))
-        observed = (offer['price'], was_price, offer.get('unit_price'), offer.get('unit_measure') or '', int(was_price is not None))
-        if link_id and not already_source:
-            db.execute("""INSERT INTO store_price_checks(link_id,price,was_price,unit_price,unit_measure,on_special)
-                VALUES(?,?,?,?,?,?)""", (link_id, *observed))
-        elif link_id and already_source:
-            check = row(db.execute("SELECT id FROM store_price_checks WHERE link_id=? ORDER BY checked_at DESC,id DESC LIMIT 1", (link_id,)))
-            if check:
-                db.execute("UPDATE store_price_checks SET price=?,was_price=?,unit_price=?,unit_measure=?,on_special=? WHERE id=?",
-                    (*observed, check['id']))
-            else:
-                db.execute("""INSERT INTO store_price_checks(link_id,price,was_price,unit_price,unit_measure,on_special)
-                    VALUES(?,?,?,?,?,?)""", (link_id, *observed))
+        # a changed price is a new observation; earlier ones stay in the history
+        if link_id:
+            record_new_price(db, link_id, offer)
         if already:
             outcome, item_id = 'already_on_order', already['id']
             product_unit = row(db.execute('SELECT COALESCE(p.purchase_unit_id,p.unit_id) AS unit_id FROM products p WHERE p.id=?', (product_id,)))
