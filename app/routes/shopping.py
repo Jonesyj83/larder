@@ -54,6 +54,8 @@ class BoughtIn(DatedInput):
     store: Optional[str] = None
     location_id: Optional[int] = None
     expires_on: Optional[str] = None
+    # What was actually paid, when it differs from the store's listed price.
+    price: Optional[float] = Field(default=None, ge=0, le=MAX_AMOUNT, allow_inf_nan=False)
 
 
 ITEM_SQL = """
@@ -390,19 +392,24 @@ def make_product(item_id: int, data: MakeProductIn | None = None, db=Depends(get
         raise HTTPException(409, "This item is already linked to a product")
     name = item["name"].strip()
     product = row(db.execute("SELECT id FROM products WHERE name=? COLLATE NOCASE", (name,)))
+    # The amount is in the item's own unit ("Flour, 2, kg"); an existing
+    # product converts it to its stock unit or refuses.
+    unit_id = item["unit_id"]
     if product:
         product_id = product["id"]
-        existing = st.get_product(db, product_id)
-        unit_id = existing['purchase_unit_id'] or existing['unit_id']
+        if unit_id is None:
+            existing = st.get_product(db, product_id)
+            unit_id = existing['purchase_unit_id'] or existing['unit_id']
     else:
-        default_unit = db.execute("""SELECT id FROM units
-            WHERE lower(name) IN ('each','piece','pieces','item','items','unit','count')
-            ORDER BY CASE lower(name) WHEN 'each' THEN 0 WHEN 'piece' THEN 1 ELSE 2 END, id
-            LIMIT 1""").fetchone()
-        if default_unit:
-            unit_id = default_unit['id']
-        else:
-            unit_id = db.execute("INSERT INTO units(name) VALUES('each')").lastrowid
+        if unit_id is None:
+            default_unit = db.execute("""SELECT id FROM units
+                WHERE lower(name) IN ('each','piece','pieces','item','items','unit','count')
+                ORDER BY CASE lower(name) WHEN 'each' THEN 0 WHEN 'piece' THEN 1 ELSE 2 END, id
+                LIMIT 1""").fetchone()
+            if default_unit:
+                unit_id = default_unit['id']
+            else:
+                unit_id = db.execute("INSERT INTO units(name) VALUES('each')").lastrowid
         cur = db.execute("INSERT INTO products(name,unit_id) VALUES(?,?)", (name, unit_id))
         product_id = cur.lastrowid
     try:
@@ -435,9 +442,18 @@ def bought(item_id: int, data: BoughtIn | None = None, db=Depends(get_db), user=
     result = None
     if item["product_id"]:
         data = data or BoughtIn()
+        if selected is None and store:
+            selected = order_history.snapshot(db, item["product_id"], store)
+        price = data.price
+        if price is None:
+            # No unit on the item means the product's own stock unit.
+            unit = db.execute("""SELECT u.name FROM products p JOIN units u ON u.id=COALESCE(?, p.unit_id)
+                WHERE p.id=?""", (item["unit_id"], item["product_id"])).fetchone()
+            price = pricing.bought_price(db, item["product_id"], store, selected, item["amount"],
+                                         unit["name"] if unit else "")
         try:
             result = st.purchase(db, item["product_id"], item["amount"], item["unit_id"],
-                                 data.location_id, data.expires_on, None, user["id"], commit=False)
+                                 data.location_id, data.expires_on, price, user["id"], commit=False)
         except st.StockError as e:
             db.rollback()
             raise HTTPException(400, str(e))

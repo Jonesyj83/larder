@@ -372,7 +372,7 @@ function shoppingPage() {
       } catch (e) { oops(e); }
     },
     async makeProduct(i) {
-      if (!confirm('Create ' + i.label + ' as a product and add ' + i.amount + ' to stock?')) return;
+      if (!confirm('Create ' + i.label + ' as a product and add ' + i.amount + (i.unit ? ' ' + i.unit : '') + ' to stock?')) return;
       try {
         await api(this.scoped('/' + i.id + '/make-product'), {method: 'POST', body: {}});
       } catch (e) { oops(e); return; }

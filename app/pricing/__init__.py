@@ -502,6 +502,58 @@ def refresh_link_price(db, link):
     return "recorded"
 
 
+_WEIGHT_UNITS = {"g": 0.001, "gram": 0.001, "grams": 0.001, "kg": 1, "kilogram": 1, "kilograms": 1}
+_MEASURE_UNITS = {"mg", "ml", "l", "litre", "litres", "liter", "liters", "oz", "lb", "fl oz (us)"}
+
+
+def bought_price(db, product_id, store, selected, amount, unit):
+    """What an Order list item cost at the store it was bought from, worked
+    out the same way the Order list totals it, or None when that isn't known.
+
+    selected is the store product picked for the item (its store_snapshot);
+    without one, the product's link to the store stands in. A product the
+    store no longer lists has no current price, and a weighed amount can
+    only be priced from a per-kg rate."""
+    if not store or amount is None:
+        return None
+    link = db.execute("SELECT * FROM product_store_links WHERE product_id=? AND store=?",
+                      (product_id, store)).fetchone()
+    item_id = selected.get("store_item_id") if selected else link["store_item_id"] if link else ""
+    if not item_id:
+        return None
+    if link and link["store_item_id"] == item_id:
+        current = link_price(db, link)
+        observed = None if current["stale"] else current["latest_check"]
+    else:
+        # The link has moved on since this item was picked; only the
+        # catalogue can still say what the picked product costs.
+        observed = catalogue_item(db, store, item_id)
+        observed = observed if observed and observed["fresh"] else None
+    if not observed or observed["price"] is None:
+        return None
+    basis = observed.get("price_basis") or {}
+    if isinstance(basis, str):
+        try:
+            basis = json.loads(basis or "{}")
+        except ValueError:
+            basis = {}
+    per_kg = basis.get("per_kg") if isinstance(basis, dict) else None
+    if not (isinstance(per_kg, (int, float)) and per_kg > 0):
+        basis = None
+    unit = (unit or "").casefold()
+    if unit in _WEIGHT_UNITS:
+        cost = basis["per_kg"] * amount * _WEIGHT_UNITS[unit] if basis else None
+    elif unit in _MEASURE_UNITS:
+        # A volume or imperial weight says nothing about how many packs.
+        cost = None
+    elif basis and basis.get("rate_price"):
+        quantity = basis.get("quantity_kg")
+        cost = amount * basis["per_kg"] * quantity if isinstance(quantity, (int, float)) and quantity > 0 else None
+    else:
+        cost = amount * observed["price"]
+    return round(cost, 2) if cost is not None and math.isfinite(cost) else None
+
+
 
 def normalized_name(name):
     return "".join(re.findall(r"\w+", unicodedata.normalize("NFKC", name).casefold()))

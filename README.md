@@ -212,7 +212,8 @@ instead. You can also pick zxing yourself for QR codes and Data Matrix.
   "spoiled" logs it as thrown out instead of eaten.
 - **Shopping** - The Order list compares prices; matched retailer items go straight to
   one of the Aldi, Coles, IGA or Woolworths lists. Custom lists are still available.
-  "Got it" adds a linked item to stock; the checkbox just ticks it off.
+  "Got it" adds a linked item to stock with the store's listed price for that amount
+  (left blank when the price isn't known); the checkbox just ticks it off.
 - **Recipes** - ingredients and amounts. Each recipe shows what you have and what's
   short, scaled to however many servings you want. "Put missing on shopping list" does
   what it says, and "Cooked it" takes the ingredients out of stock. Optional nutrition
