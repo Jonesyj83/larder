@@ -18,8 +18,40 @@ BACKUP_DIR="$DATA_DIR/backups"
 if [ -f "$DB" ]; then
     mkdir -p "$BACKUP_DIR"
     STAMP=$(date +%Y%m%d-%H%M%S)
-    cp "$DB" "$BACKUP_DIR/larder-$STAMP.db"
-    echo "backed up the database to $BACKUP_DIR/larder-$STAMP.db"
+    TARGET="$BACKUP_DIR/larder-$STAMP.db"
+    # sqlite's own online backup rather than cp: the database runs in WAL mode,
+    # so a plain copy misses whatever hasn't been checkpointed out of
+    # larder.db-wal yet, and can tear if the crawler is writing at the time
+    if ! python3 - "$DB" "$TARGET" <<'EOF'
+import os, sqlite3, sys
+from pathlib import Path
+
+source, target = Path(sys.argv[1]).resolve(), sys.argv[2]
+src = sqlite3.connect(source.as_uri() + "?mode=ro", uri=True)
+src.execute("BEGIN")  # one snapshot for both the count and the copy
+expected = src.execute("SELECT COUNT(*) FROM products").fetchone()[0]
+dst = sqlite3.connect(target)
+src.backup(dst)
+src.close()
+dst.execute("PRAGMA journal_mode = DELETE")  # one self-contained file, no -wal beside it
+dst.close()
+os.chmod(target, 0o600)
+
+copy = sqlite3.connect(Path(target).resolve().as_uri() + "?mode=ro", uri=True)
+check = [r[0] for r in copy.execute("PRAGMA integrity_check")]
+if check != ["ok"]:
+    sys.exit("integrity check failed on the copy: " + "; ".join(check[:5]))
+count = copy.execute("SELECT COUNT(*) FROM products").fetchone()[0]
+if count != expected:
+    sys.exit(f"the copy has {count} products, the database has {expected}")
+print(f"backed up the database to {target} ({count} products, integrity ok)")
+EOF
+    then
+        rm -f "$TARGET"
+        echo "BACKUP FAILED - stopping here, nothing has been pulled or restarted." >&2
+        echo "the database at $DB hasn't been touched." >&2
+        exit 1
+    fi
     # keep the last 20 backups, no point letting these pile up forever
     ls -1t "$BACKUP_DIR"/larder-*.db 2>/dev/null | tail -n +21 | xargs -r rm --
 else
