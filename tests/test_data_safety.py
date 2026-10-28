@@ -30,7 +30,7 @@ class SuggestionTables(unittest.TestCase):
                     name TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now')));
                 INSERT INTO users(id,username,password_hash) VALUES(1,'old','unused');
             """)
-            old.execute("INSERT INTO suggestion_settings(user_id,provider,api_key) VALUES(1,'openai',?)", (OLD_KEY,))
+            old.execute("INSERT INTO suggestion_settings(user_id,provider,api_key) VALUES(1,'opencode-go',?)", (OLD_KEY,))
             old.execute("INSERT INTO recent_suggestions(user_id,name) VALUES(1,'Chilli con carne')")
             old.commit(); old.close()
             self.assertIn(OLD_KEY.encode(), (root / 'larder.db').read_bytes())
