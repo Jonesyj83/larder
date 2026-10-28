@@ -291,7 +291,7 @@ class QuickAddsCountInPieces(unittest.TestCase):
             store='woolworths', store_item_id='77', store_name='Limes', price=0.5)), self.db, USER)
         loose_list = shop.create_list(shop.ListIn(name='Market'), self.db, USER)['id']
         loose = shop.add(shop.ItemIn(name='Peaches', amount=4), self.db, USER, list_id=loose_list)
-        made = shop.make_product(loose['id'], None, self.db, USER, list_id=loose_list)['product']
+        made = shop.make_product(loose['id'], self.db, USER, list_id=loose_list)['product']
         piece = unit_ids(self.db)['piece']
         for product_id in (plain['product_id'], matched['product_id'], made['id']):
             self.assertEqual(self.db.execute('SELECT unit_id FROM products WHERE id=?', (product_id,)).fetchone()[0], piece)

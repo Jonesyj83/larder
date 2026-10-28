@@ -72,9 +72,6 @@ def check(db, recipe_id, servings=None):
     return r
 
 
-_save_ingredients = save_ingredients
-
-
 @router.get("")
 def list_recipes(db=Depends(get_db), user=Depends(current_user)):
     out = []
@@ -109,7 +106,7 @@ def add_recipe(data: RecipeIn, db=Depends(get_db), user=Depends(current_user)):
     try:
         cur = db.execute("INSERT INTO recipes (name, servings, instructions, created_by) VALUES (?, ?, ?, ?)",
                          (data.name.strip(), data.servings, data.instructions, user["id"]))
-        _save_ingredients(db, cur.lastrowid, data.ingredients)
+        save_ingredients(db, cur.lastrowid, data.ingredients)
     except sqlite3.IntegrityError:
         db.rollback()
         raise HTTPException(400, "One of the ingredients points at a product or unit that doesn't exist")
@@ -130,7 +127,7 @@ def edit_recipe(recipe_id: int, data: RecipeIn, db=Depends(get_db), user=Depends
     try:
         db.execute("UPDATE recipes SET name = ?, servings = ?, instructions = ? WHERE id = ?",
                    (data.name.strip(), data.servings, data.instructions, recipe_id))
-        _save_ingredients(db, recipe_id, data.ingredients)
+        save_ingredients(db, recipe_id, data.ingredients)
     except sqlite3.IntegrityError:
         db.rollback()
         raise HTTPException(400, "One of the ingredients points at a product or unit that doesn't exist")

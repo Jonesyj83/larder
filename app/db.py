@@ -99,6 +99,7 @@ CREATE TABLE IF NOT EXISTS product_store_links (
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     UNIQUE(product_id, store)
 );
+CREATE INDEX IF NOT EXISTS product_store_links_item ON product_store_links(store, store_item_id);
 CREATE TABLE IF NOT EXISTS store_price_checks (
     id INTEGER PRIMARY KEY,
     link_id INTEGER NOT NULL REFERENCES product_store_links(id) ON DELETE CASCADE,

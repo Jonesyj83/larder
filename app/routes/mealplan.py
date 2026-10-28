@@ -7,11 +7,11 @@ from pydantic import BaseModel, Field
 
 from .. import stock as st
 from ..auth import current_user
+from ..dates import canonical_date
 from ..db import begin, get_db, row, rows
 from .batches import take_portions
 from .shopping import add_item, listed_amount
 from ..ingredients import MAX_SERVINGS, IngredientIn, atomic_save, save_ingredients
-from .stock import canonical_date
 
 router = APIRouter(prefix="/api", tags=["meal plan"])
 

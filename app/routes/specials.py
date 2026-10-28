@@ -1,5 +1,5 @@
 import json
-from datetime import date, datetime, timedelta
+from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
@@ -123,48 +123,6 @@ def _iga_location(db):
     return configured['location'] if configured and configured['location'] else None
 
 
-def specials(db, today=None):
-    today = today or datetime.now(ZoneInfo('Australia/Perth')).date()
-    out = []
-    status = {}
-    for store, (table, id_col, name_col) in STORES.items():
-        stamp = _freshness(db, store)
-        age = None
-        if stamp and stamp['at']:
-            try:
-                age = (datetime.fromisoformat(stamp['at']).date() - today).days * -1
-            except ValueError:
-                pass
-        status[store] = {'available': age is not None and -1 <= age <= CATALOGUE_STALE_DAYS,
-                         'refreshed_at': stamp['at'] if stamp else None, 'age_days': age}
-        if store == 'iga':
-            status[store]['location'] = _iga_location(db)
-        if store == 'aldi':
-            records = rows(db.execute("""SELECT offer_id AS offer_id, item_id, brand, name, size, price,
-                NULL AS was_price, unit_price, unit_measure, offer_date, category, fetched_at AS updated_at
-                FROM aldi_special_offers WHERE offer_date>=? AND offer_date<=?
-                ORDER BY offer_date,name""", (today.isoformat(), (today + timedelta(days=14)).isoformat())))
-            if not status[store]['available']:
-                records = []
-        else:
-            records = rows(db.execute(f"""SELECT CAST({id_col} AS TEXT) AS offer_id,{id_col} AS item_id,
-                brand,name,size,price,was_price,unit_price,unit_measure,NULL AS offer_date,category,updated_at
-                FROM {table} WHERE price IS NOT NULL AND was_price IS NOT NULL AND was_price>price
-                  AND {fresh_catalogue_sql(None)} ORDER BY name"""))
-        if store != 'aldi' and not status[store]['available']:
-            records = []
-        for rec in records:
-            link = row(db.execute('SELECT product_id FROM product_store_links WHERE store=? AND store_item_id=?',
-                                  (store, str(rec['item_id']))))
-            rec['product_id'] = link['product_id'] if link else None
-            rec.update(store=store, saving=round(rec['was_price'] - rec['price'], 2) if rec['was_price'] else None,
-                       offer_state=('active' if rec.get('offer_date') == today.isoformat() else 'upcoming')
-                       if rec.get('offer_date') else None)
-            out.append(rec)
-    out.sort(key=lambda x: (x['store'], x.get('offer_date') or '', x['name'].casefold()))
-    return {'offers': out, 'sources': status, 'aldi_caveat': 'Prices may vary between stores and stock is limited.'}
-
-
 def specials_page(db, store, page=1, page_size=50, q='', category='', deals='grocery', today=None):
     """Return one bounded store page, with filtering and paging performed by SQLite."""
     if store not in STORES:
@@ -274,10 +232,8 @@ def _special_offer(db, store, offer_id, today=None):
 
 
 @router.get('')
-def list_specials(store: str | None = None, page: int = 1, page_size: int = 50, q: str = '',
+def list_specials(store: str, page: int = 1, page_size: int = 50, q: str = '',
                   category: str = '', deals: str = 'grocery', db=Depends(get_db)):
-    if store is None:
-        return specials(db)
     return specials_page(db, store, page, page_size, q, category, deals)
 
 

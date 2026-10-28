@@ -8,7 +8,6 @@ from datetime import datetime, timedelta, timezone
 from statistics import median
 
 from . import stores
-from ..db import rows
 
 log = logging.getLogger(__name__)
 
@@ -1402,17 +1401,3 @@ def special_verdict(observation, typical):
     if abs(observation["price"] - typical) <= typical * USUAL_PRICE_TOLERANCE + 1e-9:
         return "not_cheaper"
     return "cheaper"
-
-
-def coles_catalogue_history(db, coles_id):
-    """Every price the crawl has ever seen for one Coles product, oldest
-    first, plus whether each "was $X" claim actually beats what the product
-    usually sells for, by the same rule the price-history graph uses."""
-    checks = rows(db.execute("""SELECT * FROM coles_catalogue_history WHERE coles_id=?
-        ORDER BY checked_at, id""", (coles_id,)))
-    typical, dates = usual_price(checks)
-    for check in checks:
-        check["special_verdict"] = special_verdict(check, typical)
-        check["fake_special"] = check["special_verdict"] == "not_cheaper"
-    return {"typical_price": typical, "history_dates": dates,
-            "enough_history": typical is not None, "history": checks}

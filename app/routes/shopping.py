@@ -42,7 +42,6 @@ class ItemIn(BaseModel):
 
 
 class ItemEdit(BaseModel):
-    store: Optional[str] = None
     amount: Optional[float] = Field(default=None, gt=0, le=MAX_AMOUNT, allow_inf_nan=False)
     unit_id: Optional[int] = None
     note: Optional[str] = None
@@ -257,6 +256,15 @@ def list_items(db=Depends(get_db), user=Depends(current_user), list_id: Optional
     return items
 
 
+def product_named(db, name):
+    """The product called name, ignoring case, or a new one counted in pieces."""
+    found = db.execute("SELECT id FROM products WHERE name=? COLLATE NOCASE", (name,)).fetchone()
+    if found:
+        return found['id']
+    return db.execute("INSERT INTO products(name,unit_id) VALUES(?,?)",
+                      (name, st.default_count_unit(db))).lastrowid
+
+
 @router.post("", status_code=201)
 def add(data: ItemIn, db=Depends(get_db), user=Depends(current_user), list_id: Optional[int] = None,
         *, background_tasks: BackgroundTasks = None):  # type: ignore[assignment]
@@ -273,12 +281,7 @@ def add(data: ItemIn, db=Depends(get_db), user=Depends(current_user), list_id: O
         if product_id:
             check_product(db, product_id, 400)
         else:
-            found = db.execute("SELECT id FROM products WHERE name=? COLLATE NOCASE", (data.name.strip(),)).fetchone()
-            if found:
-                product_id = found['id']
-            else:
-                product_id = db.execute("INSERT INTO products(name,unit_id) VALUES(?,?)",
-                                        (data.name.strip(), st.default_count_unit(db))).lastrowid
+            product_id = product_named(db, data.name.strip())
         link_id = pricing.link_product(db, product_id, match.store, match.store_item_id.strip(),
                                        match.store_name.strip(), user['id'], size=match.size.strip())
         pricing.record_price(db, link_id, match.model_dump())
@@ -286,12 +289,7 @@ def add(data: ItemIn, db=Depends(get_db), user=Depends(current_user), list_id: O
             "SELECT kind FROM shopping_lists WHERE id=?", (resolve_list(db, list_id),)).fetchone()['kind'] == 'order':
         # A brand-new free-text item on the order list still needs a product behind it
         # so it can be auto-matched to stores, not just sit there as plain text.
-        found = db.execute("SELECT id FROM products WHERE name=? COLLATE NOCASE", (data.name.strip(),)).fetchone()
-        if found:
-            product_id = found['id']
-        else:
-            product_id = db.execute("INSERT INTO products(name,unit_id) VALUES(?,?)",
-                                    (data.name.strip(), st.default_count_unit(db))).lastrowid
+        product_id = product_named(db, data.name.strip())
     if data.store_match:
         database.ensure_store_lists(db)
         list_id = db.execute("SELECT id FROM shopping_lists WHERE store=?", (data.store_match.store,)).fetchone()['id']
@@ -356,12 +354,8 @@ def edit(item_id: int, data: ItemEdit, db=Depends(get_db), user=Depends(current_
     return row(db.execute(ITEM_SQL + " WHERE i.id = ?", (item_id,)))
 
 
-class MakeProductIn(BaseModel):
-    pass
-
-
 @router.post("/{item_id}/make-product")
-def make_product(item_id: int, data: MakeProductIn | None = None, db=Depends(get_db), user=Depends(current_user), list_id: Optional[int] = None):
+def make_product(item_id: int, db=Depends(get_db), user=Depends(current_user), list_id: Optional[int] = None):
     """Turn a freeform shopping entry into a product and add the purchase to stock."""
     begin(db)
     item = row(db.execute("SELECT * FROM shopping_list WHERE id=? AND list_id=?", (item_id,resolve_list(db, list_id))))

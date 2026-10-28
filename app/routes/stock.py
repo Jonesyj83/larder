@@ -6,21 +6,11 @@ from pydantic import BaseModel, Field, field_validator
 
 from .. import stock as st
 from ..auth import current_user
+from ..dates import canonical_date
 from ..db import begin, get_db, row, rows
 from ..ingredients import MAX_AMOUNT
 
 router = APIRouter(prefix="/api/stock", tags=["stock"])
-
-
-def canonical_date(value):
-    if value in (None, ""):
-        return None
-    try:
-        if date.fromisoformat(value).isoformat() != value:
-            raise ValueError()
-    except (TypeError, ValueError):
-        raise ValueError("Enter a valid ISO date (YYYY-MM-DD)")
-    return value
 
 
 class DatedInput(BaseModel):

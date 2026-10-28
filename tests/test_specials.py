@@ -202,9 +202,14 @@ from app import db
 async def run():
     async with AsyncClient(transport=ASGITransport(app=app), base_url='http://test',
                            headers={'X-Requested-With':'fetch'}) as c:
-        assert (await c.get('/api/specials')).status_code == 401
+        assert (await c.get('/api/specials?store=coles')).status_code == 401
         await c.post('/api/auth/setup', json={'username':'home','password':'temporary-test-password'})
+        # every page asks for one store; there's no all-stores listing
+        assert (await c.get('/api/specials')).status_code == 422
         conn = db.connect()
+        plan = ' '.join(r[-1] for r in conn.execute(
+            "EXPLAIN QUERY PLAN SELECT product_id FROM product_store_links WHERE store=? AND store_item_id=?", ('coles', '1')))
+        assert 'product_store_links_item' in plan, plan
         conn.execute("INSERT INTO iga_catalogue_store(id,store_id,location) VALUES(1,'configured-store','Distinctive Test Area')")
         conn.execute("INSERT INTO coles_catalogue(coles_id,name,size,price,was_price,updated_at) VALUES(1,'Woolworths 6 Pack Beef Sausages 505g','505g',2,3,datetime('now'))")
         conn.execute("INSERT INTO coles_catalogue(coles_id,name,size,price,was_price,updated_at) VALUES(2,'No reduction','1kg',3,3,datetime('now'))")
@@ -232,17 +237,14 @@ async def run():
         existing_order_item=conn.execute("INSERT INTO shopping_list(product_id,amount,list_id) VALUES(?,1,?)",(existing_product,order_list)).lastrowid
         products_before_specials=conn.execute('SELECT count(*) FROM products').fetchone()[0]
         conn.commit(); conn.close()
-        listing = await c.get('/api/specials')
-        assert listing.status_code == 200, listing.text
-        assert listing.json()['sources']['iga']['location'] == 'Distinctive Test Area'
         iga_page = await c.get('/api/specials?store=iga')
+        assert iga_page.status_code == 200, iga_page.text
         assert iga_page.json()['sources']['iga']['location'] == 'Distinctive Test Area'
         conn = db.connect()
         conn.execute('DELETE FROM iga_catalogue_store')
         conn.commit(); conn.close()
-        assert (await c.get('/api/specials')).json()['sources']['iga']['location'] is None
         assert (await c.get('/api/specials?store=iga')).json()['sources']['iga']['location'] is None
-        # A store request is bounded and searched in SQL; legacy listing stays usable.
+        # A store request is bounded and searched in SQL.
         paged = await c.get('/api/specials?store=coles&page=1&page_size=1&q=Sausages')
         assert paged.status_code == 200, paged.text
         page_data = paged.json()
@@ -264,16 +266,16 @@ async def run():
         assert len(second.json()['offers']) == 7
         other_store = await c.get('/api/specials?store=woolworths&page_size=5')
         assert [x['offer_id'] for x in other_store.json()['offers']] == ['88','89']
-        offer = next(x for x in listing.json()['offers'] if x['store']=='coles' and x['offer_id']=='1')
-        oats = next(x for x in listing.json()['offers'] if x['store']=='woolworths')
+        offer = page_data['offers'][0]
+        oats = other_store.json()['offers'][0]
         sausage_offer = await c.get('/api/specials?store=woolworths&q=Sausages')
         sausage_offer = sausage_offer.json()['offers'][0]
         selected = await c.post('/api/specials/add', json={'store':'woolworths','offer_id':sausage_offer['offer_id']})
         assert selected.status_code == 200 and selected.json()['product_id'] is not None, selected.text
         assert oats['product_id'] == existing_product
-        assert {x['offer_id'] for x in listing.json()['offers'] if x['store']=='coles'} == {'1'} | {str(i) for i in range(4,70)}
-        assert any(x['offer_id']=='active:'+date.today().isoformat() for x in listing.json()['offers'])
-        assert not any(x['name']=='Expired food' for x in listing.json()['offers'])
+        assert {x['offer_id'] for x in bounded.json()['offers'] + second.json()['offers']} == {'1'} | {str(i) for i in range(4,70)}
+        assert any(x['offer_id']=='active:'+date.today().isoformat() for x in aldi_page.json()['offers'])
+        assert not any(x['name']=='Expired food' for x in aldi_page.json()['offers'])
         added = await c.post('/api/specials/add', json={'store':'coles','offer_id':offer['offer_id']})
         assert added.status_code == 200, added.text
         assert added.json()['outcome'] == 'added'
