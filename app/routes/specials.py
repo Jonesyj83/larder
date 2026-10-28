@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field
 
 from ..auth import current_user
 from ..db import begin, get_db, row, rows
+from ..pricing import CATALOGUE_STALE_DAYS, fresh_catalogue_sql
 from ..pricing.stores import discount_was_price
 from .shopping import add_item, record_source, resolve_list, _match_in_background
 
@@ -134,7 +135,7 @@ def specials(db, today=None):
                 age = (datetime.fromisoformat(stamp['at']).date() - today).days * -1
             except ValueError:
                 pass
-        status[store] = {'available': age is not None and -1 <= age <= 10,
+        status[store] = {'available': age is not None and -1 <= age <= CATALOGUE_STALE_DAYS,
                          'refreshed_at': stamp['at'] if stamp else None, 'age_days': age}
         if store == 'iga':
             status[store]['location'] = _iga_location(db)
@@ -149,7 +150,7 @@ def specials(db, today=None):
             records = rows(db.execute(f"""SELECT CAST({id_col} AS TEXT) AS offer_id,{id_col} AS item_id,
                 brand,name,size,price,was_price,unit_price,unit_measure,NULL AS offer_date,category,updated_at
                 FROM {table} WHERE price IS NOT NULL AND was_price IS NOT NULL AND was_price>price
-                  AND updated_at>=datetime('now','-10 days') ORDER BY name"""))
+                  AND {fresh_catalogue_sql(None)} ORDER BY name"""))
         if store != 'aldi' and not status[store]['available']:
             records = []
         for rec in records:
@@ -178,7 +179,7 @@ def specials_page(db, store, page=1, page_size=50, q='', category='', deals='gro
             age = (datetime.fromisoformat(status['at']).date() - today).days * -1
         except ValueError:
             pass
-    source = {'available': age is not None and -1 <= age <= 10,
+    source = {'available': age is not None and -1 <= age <= CATALOGUE_STALE_DAYS,
               'refreshed_at': status['at'] if status else None, 'age_days': age}
     if store == 'iga':
         source['location'] = _iga_location(db)
@@ -193,7 +194,7 @@ def specials_page(db, store, page=1, page_size=50, q='', category='', deals='gro
             where += ' AND 0'
         order = 'offer_date,name COLLATE NOCASE'
     else:
-        where = "price IS NOT NULL AND was_price IS NOT NULL AND was_price>price AND updated_at>=datetime('now','-10 days')"
+        where = f"price IS NOT NULL AND was_price IS NOT NULL AND was_price>price AND {fresh_catalogue_sql(None)}"
         if not source['available']:
             where += ' AND 0'
         order = 'name COLLATE NOCASE'
@@ -253,9 +254,9 @@ def _special_offer(db, store, offer_id, today=None):
         age = (datetime.fromisoformat(stamp['at']).date() - today).days * -1 if stamp and stamp['at'] else None
     except ValueError:
         age = None
-    if age is None or not -1 <= age <= 10:
+    if age is None or not -1 <= age <= CATALOGUE_STALE_DAYS:
         return None
-    date_filter = ' AND offer_date>=? AND offer_date<=?' if store == 'aldi' else " AND price IS NOT NULL AND was_price IS NOT NULL AND was_price>price AND updated_at>=datetime('now','-10 days')"
+    date_filter = ' AND offer_date>=? AND offer_date<=?' if store == 'aldi' else f" AND price IS NOT NULL AND was_price IS NOT NULL AND was_price>price AND {fresh_catalogue_sql(None)}"
     params = [offer_id]
     if store == 'aldi':
         params.extend((today.isoformat(), (today + timedelta(days=14)).isoformat()))

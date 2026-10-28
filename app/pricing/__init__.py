@@ -148,6 +148,17 @@ _CATALOGUE_TABLES = {
     "iga": ("iga_catalogue", "item_id"),
 }
 
+# Each crawl stamps updated_at on every product it sees, once a week. A
+# product missing from two crawls in a row has left the range, so it is no
+# longer matched, and a link to it shows when it was last seen instead of a
+# price. The specials page uses the same rule.
+CATALOGUE_STALE_DAYS = 15
+
+
+def fresh_catalogue_sql(alias="c"):
+    column = f"{alias}.updated_at" if alias else "updated_at"
+    return f"{column} >= datetime('now','-{CATALOGUE_STALE_DAYS} days')"
+
 
 def _fetch(store, query, postcode, conn=None):
     if store in _CATALOGUE_TABLES:
@@ -221,7 +232,7 @@ def _catalogue_lookup(store, query, limit=None, conn=None, postcode=""):
             f"c.was_price, c.unit_price, c.unit_measure, {basis_sql} AS price_basis, {classification_sql} AS classification, {label_sql}, matching_coverage(c.name,c.brand) AS coverage, matching_pack(c.name,c.size) AS pack_match, "
             f"bm25({index}) AS retrieval_rank FROM {index} "
             f"JOIN {table} c ON c.rowid={index}.rowid "
-            f"WHERE {index} MATCH ? ORDER BY coverage DESC, pack_match DESC, matching_length(c.name), "
+            f"WHERE {index} MATCH ? AND {fresh_catalogue_sql()} ORDER BY coverage DESC, pack_match DESC, matching_length(c.name), "
             f"c.rowid LIMIT ?) SELECT * FROM candidates ORDER BY coverage DESC, pack_match DESC, retrieval_rank, item_id", (" OR ".join(terms), limit)).fetchall()
         if not found and not (store == "aldi" and _aldi_equivalent(query)):
             # Porter is not a spelling corrector. Trigrams can surface a
@@ -233,7 +244,7 @@ def _catalogue_lookup(store, query, limit=None, conn=None, postcode=""):
                 found = conn.execute(
                     f"SELECT c.{id_field} AS item_id, c.name, c.brand, c.size, c.price, "
                     f"c.was_price, c.unit_price, c.unit_measure, {basis_sql} AS price_basis, {classification_sql} AS classification, {label_sql} FROM {index} "
-                    f"JOIN {table} c ON c.rowid={index}.rowid WHERE {index} MATCH ? "
+                    f"JOIN {table} c ON c.rowid={index}.rowid WHERE {index} MATCH ? AND {fresh_catalogue_sql()} "
                     f"ORDER BY bm25({index}), c.rowid LIMIT ?",
                     (" OR ".join(quoted(fragment) for fragment in fragments), limit)).fetchall()
     finally:
@@ -311,7 +322,9 @@ def household_match(db, product_id, name, store, candidates):
     missing_identity = False
     if remembered:
         table, key = _CATALOGUE_TABLES[store]
-        item = db.execute(f"SELECT * FROM {table} WHERE {key}=?", (remembered['store_item_id'],)).fetchone()
+        # A remembered product the store has stopped selling is missing too.
+        item = db.execute(f"SELECT * FROM {table} c WHERE {key}=? AND {fresh_catalogue_sql()}",
+                          (remembered['store_item_id'],)).fetchone()
         if item:
             direct = dict(item, store_item_id=str(item[key]))
             remembered_type = name_words(item['name']) - name_words(name) - name_words(item['brand'])
@@ -408,6 +421,33 @@ def record_price(db, link_id, candidate=None):
         columns += ',price_basis'
         values.append(json.dumps(basis))
     db.execute(f"INSERT INTO store_price_checks({columns}) VALUES({','.join('?' for _ in values)})", values)
+
+
+def catalogue_item(db, store, item_id):
+    """A linked product's current catalogue row, with whether it is still listed."""
+    if store not in _CATALOGUE_TABLES:
+        return None
+    table, key = _CATALOGUE_TABLES[store]
+    columns = {r[1] for r in db.execute(f"PRAGMA table_info({table})")}
+    basis = "c.price_basis" if "price_basis" in columns else "'{}'"
+    item = db.execute(f"""SELECT c.price,c.was_price,c.unit_price,c.unit_measure,{basis} AS price_basis,
+        c.updated_at, {fresh_catalogue_sql()} AS fresh FROM {table} c WHERE c.{key}=?""",
+        (item_id,)).fetchone()
+    return dict(item) if item else None
+
+
+def link_price(db, link):
+    """The latest recorded price for a link, and whether the store still lists it.
+
+    A link whose product has dropped out of the catalogue is stale: callers
+    show when it was last seen rather than its old price."""
+    check = db.execute("""SELECT * FROM store_price_checks WHERE link_id=?
+        ORDER BY checked_at DESC,id DESC LIMIT 1""", (link["id"],)).fetchone()
+    check = dict(check) if check else None
+    item = catalogue_item(db, link["store"], link["store_item_id"])
+    return {"latest_check": check,
+            "last_seen_at": item["updated_at"] if item else None,
+            "stale": bool(item and not item["fresh"])}
 
 
 

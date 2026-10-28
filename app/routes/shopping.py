@@ -197,10 +197,8 @@ def move(item_id: int, data: MoveIn, db=Depends(get_db), user=Depends(current_us
         if target and target['store']:
             data = data.model_copy(update={'store': target['store']})
     if data.store is not None:
-        link = db.execute("""SELECT l.*, c.price FROM product_store_links l
+        link = db.execute("""SELECT l.* FROM product_store_links l
             JOIN store_settings s ON s.store=l.store AND s.enabled=1
-            LEFT JOIN store_price_checks c ON c.id=(SELECT id FROM store_price_checks
-                WHERE link_id=l.id ORDER BY checked_at DESC,id DESC LIMIT 1)
             WHERE l.product_id=? AND l.store=?""", (item['product_id'], data.store)).fetchone()
         if not link:
             raise HTTPException(400, "Choose a matched store")
@@ -208,7 +206,14 @@ def move(item_id: int, data: MoveIn, db=Depends(get_db), user=Depends(current_us
         display_name = link['store_name']
         if link['size'] and link['size'].casefold() not in display_name.casefold():
             display_name += ' ' + link['size']
-        price = 'price not checked yet' if link['price'] is None else f"${link['price']:.2f}"
+        current = pricing.link_price(db, link)
+        check = current['latest_check']
+        if current['stale']:
+            price = f"not seen since {current['last_seen_at'][:10]}"
+        elif not check or check['price'] is None:
+            price = 'price not checked yet'
+        else:
+            price = f"${check['price']:.2f}"
         context = f"{data.store.title()} · {price}"
         note = context + (' · ' + note if note else '')
     if data.store is not None:

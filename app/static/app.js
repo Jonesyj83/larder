@@ -356,6 +356,7 @@ function storePricing(page) {
     priceText(price) { return price == null ? 'price not checked yet' : '$' + Number(price).toFixed(2); },
     // A was price only means a saving when it is above the current price.
     hasDiscount(link) {
+      if (link?.stale) return false;
       const check = link?.latest_check;
       return check?.was_price != null && check?.price != null && Number(check.was_price) > Number(check.price);
     },
@@ -396,7 +397,11 @@ function storePricing(page) {
       }
       return null;
     },
+    // The store has dropped a product that hasn't appeared in two weekly
+    // crawls; its old price isn't a price you can get now.
+    notSeenText(offer) { return 'not seen since ' + formatDate(offer.last_seen_at.slice(0, 10)); },
     offerPrice(offer, was = false) {
+      if (offer.stale) return this.notSeenText(offer);
       const check = offer.latest_check || offer;
       const basis = this.weightBasis(offer);
       const price = this.priceText(was ? check.was_price : check.price);
@@ -410,7 +415,7 @@ function storePricing(page) {
     },
     offerCost(item, offer) {
       const check = offer.latest_check || offer;
-      if (check.price == null) return null;
+      if (offer.stale || check.price == null) return null;
       const basis = this.weightBasis(offer);
       if (!basis) return Number(check.price) * Number(item.amount);
       const unit = (item.unit || '').toLowerCase();

@@ -110,8 +110,7 @@ def product_prices(product_id: int, db=Depends(get_db)):
     check_product(db, product_id)
     links = rows(db.execute("SELECT * FROM product_store_links WHERE product_id=? ORDER BY store", (product_id,)))
     for link in links:
-        link["latest_check"] = row(db.execute("""SELECT * FROM store_price_checks WHERE link_id=?
-            ORDER BY checked_at DESC,id DESC LIMIT 1""", (link["id"],)))
+        link.update(pricing.link_price(db, link))
     return links
 
 
