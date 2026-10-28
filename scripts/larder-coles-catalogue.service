@@ -1,5 +1,6 @@
 [Unit]
 Description=Larder weekly Coles catalogue crawl
+OnFailure=larder-failure@%n.service
 
 [Service]
 Type=oneshot

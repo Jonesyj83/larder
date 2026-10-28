@@ -4,6 +4,7 @@ import logging
 import math
 import re
 import unicodedata
+from datetime import datetime, timedelta, timezone
 from statistics import median
 
 from . import stores
@@ -485,6 +486,28 @@ def link_price(db, link):
             "price_as_of": as_of,
             "last_seen_at": item["updated_at"] if item else None,
             "stale": bool(item and not item["fresh"])}
+
+
+# Every store's catalogue is crawled each Wednesday, so more than nine days
+# without a good full pass means at least one weekly run didn't work. That
+# shows before the following Wednesday's run, not after it.
+CATALOGUE_STALE_AFTER = timedelta(days=9)
+
+
+def last_full_passes(db, now=None):
+    """Per store, when its most recent good full catalogue pass finished (not
+    blocked, not collapsed, nothing gone wrong) and whether that is too long
+    ago. A store with no good pass on record counts as stale."""
+    now = now or datetime.now(timezone.utc)
+    finished = {r["store"]: r["finished_at"] for r in db.execute("""SELECT store, MAX(finished_at) AS finished_at
+        FROM crawl_runs WHERE completed_pass=1 AND blocked=0 AND collapsed=0 AND error IS NULL
+        GROUP BY store""")}
+    passes = {}
+    for store in stores.STORES:
+        at = finished.get(store)
+        age = now - datetime.fromisoformat(at).replace(tzinfo=timezone.utc) if at else None
+        passes[store] = {"last_full_pass": at, "catalogue_stale": age is None or age > CATALOGUE_STALE_AFTER}
+    return passes
 
 
 def refresh_link_price(db, link):

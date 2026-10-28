@@ -1,6 +1,7 @@
 # Adjust WorkingDirectory below if this isn't cloned to this exact path.
 [Unit]
 Description=Larder nightly store price refresh
+OnFailure=larder-failure@%n.service
 
 [Service]
 Type=oneshot

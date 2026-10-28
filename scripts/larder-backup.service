@@ -1,6 +1,7 @@
 # Adjust WorkingDirectory below if this isn't cloned to this exact path.
 [Unit]
 Description=Larder nightly database backup
+OnFailure=larder-failure@%n.service
 # if the price refresh is still going when the timer fires, wait for it
 After=larder-price-refresh.service
 

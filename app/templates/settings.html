@@ -90,6 +90,7 @@
       <template x-for="store in stores" :key="store.store">
         <div class="space-bottom-small">
           <label class="inline"><input type="checkbox" :checked="store.enabled" :disabled="store.saving" @change="saveStore(store, $event.target.checked)"> <span x-text="storeName(store.store)"></span></label>
+          <p class="small" x-show="store.enabled"><span :class="store.catalogue_stale ? 'pill bad' : 'muted'" x-text="catalogueText(store)"></span></p>
           <template x-if="store.store === 'iga'">
             <label class="field small" :class="!store.enabled && 'muted'">IGA area or postcode<input aria-label="IGA area or postcode" placeholder="e.g. Piara Waters or 6112" maxlength="20" x-model="store.postcode" :disabled="!store.enabled || store.saving" @change="saveStore(store, !!store.enabled)"></label>
           </template>
@@ -148,6 +149,13 @@ function settingsPage() {
       if (this.isAdmin) this.users = await api('/api/users');
     },
     storeName(store) { return {woolworths: 'Woolworths', coles: 'Coles', aldi: 'Aldi', iga: 'IGA'}[store] || store; },
+    // The weekly crawl is what keeps a store's prices current, so say when
+    // it last got all the way through, and flag it once a week has gone wrong.
+    catalogueText(store) {
+      if (!store.last_full_pass) return 'No complete catalogue update on record yet';
+      const when = 'Catalogue last fully updated ' + formatDate(store.last_full_pass.slice(0, 10));
+      return store.catalogue_stale ? when + ', over 9 days ago' : when;
+    },
     async loadStores() {
       this.storesError = '';
       try { this.stores = await api('/api/pricing/stores'); }

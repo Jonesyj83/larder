@@ -1,0 +1,10 @@
+# Adjust WorkingDirectory below if this isn't cloned to this exact path.
+# Started by OnFailure= in the other Larder units; never enabled on its own.
+[Unit]
+Description=Note that %i failed
+
+[Service]
+Type=oneshot
+WorkingDirectory=/home/jonesy/larder
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/home/jonesy/larder/.venv/bin/python scripts/failure_alert.py %i

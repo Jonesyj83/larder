@@ -6,9 +6,10 @@ import shutil
 import sqlite3
 import tempfile
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
 
-from app import db as database
+from app import db as database, pricing
 from scripts import catalogue_crawl
 from scripts.coles_catalogue_crawl import crawl as coles_crawl
 
@@ -214,6 +215,140 @@ class CollapsedPass(CrawlDatabase):
         with contextlib.closing(self.connect()) as db:
             row = db.execute("SELECT started_at,last_products FROM crawl_passes WHERE store='coles'").fetchone()
         self.assertEqual(tuple(row), (None, None))
+
+
+class CrawlRuns(CrawlDatabase):
+    def runs(self):
+        with contextlib.closing(self.connect()) as db:
+            return [dict(r) for r in db.execute("SELECT * FROM crawl_runs ORDER BY id")]
+
+    def test_a_run_is_recorded_when_it_starts_and_filled_in_when_it_ends(self):
+        during = []
+
+        def fetch(category, page):
+            during.extend(self.runs())
+            return [product(1), product(2)], 2
+        self.assertEqual(self.run_main(fetch, page_size=10)[0], 0)
+        self.assertEqual(len(during), 1)
+        self.assertEqual(during[0]['store'], 'coles')
+        self.assertIsNotNone(during[0]['started_at'])
+        self.assertIsNone(during[0]['finished_at'])
+        run, = self.runs()
+        self.assertIsNotNone(run['finished_at'])
+        self.assertEqual((run['products_seen'], run['blocked'], run['completed_pass'], run['collapsed'], run['error']),
+                         (2, 0, 1, 0, None))
+
+    def test_a_blocked_run_is_recorded_as_blocked(self):
+        def fetch(category, page):
+            raise ValueError('blocked')
+        self.run_main(fetch)
+        run, = self.runs()
+        self.assertEqual((run['blocked'], run['completed_pass']), (1, 0))
+        self.assertIn('hit a block', run['error'])
+        self.assertIsNotNone(run['finished_at'])
+
+    def test_a_collapsed_pass_is_recorded_as_collapsed(self):
+        for count in (100, 50):
+            self.run_main(lambda c, page, count=count: ([product(i) for i in range(count if page == 1 else 0)], 0),
+                          page_size=10_000)
+        good, collapsed = self.runs()
+        self.assertEqual((good['collapsed'], good['error']), (0, None))
+        self.assertEqual((collapsed['completed_pass'], collapsed['collapsed']), (1, 1))
+        self.assertIn('saw only 50 products', collapsed['error'])
+
+    def test_a_run_that_crashes_is_recorded_with_its_error(self):
+        def crawl(db):
+            raise RuntimeError('parser exploded')
+        with self.assertRaises(RuntimeError):
+            catalogue_crawl.main('coles', crawl, connect=self.connect)
+        run, = self.runs()
+        self.assertEqual(run['error'], 'RuntimeError: parser exploded')
+        self.assertIsNotNone(run['finished_at'])
+        self.assertIsNone(run['completed_pass'])
+
+
+class LastFullPass(unittest.TestCase):
+    def setUp(self):
+        self.db = sqlite3.connect(':memory:')
+        self.db.row_factory = sqlite3.Row
+        self.db.executescript(database.SCHEMA)
+        self.addCleanup(self.db.close)
+        self.now = datetime(2026, 10, 29, 6, 0, tzinfo=timezone.utc)
+
+    def run_finished(self, store, at, **fields):
+        row = dict(blocked=0, completed_pass=1, collapsed=0, error=None) | fields
+        self.db.execute("""INSERT INTO crawl_runs(store, started_at, finished_at, products_seen, blocked, completed_pass,
+            collapsed, error) VALUES(?,?,?,10,?,?,?,?)""",
+            (store, at, at, row['blocked'], row['completed_pass'], row['collapsed'], row['error']))
+
+    def test_fresh_within_nine_days_and_stale_after(self):
+        self.run_finished('coles', '2026-10-21 06:00:00')
+        self.run_finished('woolworths', '2026-10-20 05:59:00')
+        passes = pricing.last_full_passes(self.db, now=self.now)
+        self.assertEqual(passes['coles'], {'last_full_pass': '2026-10-21 06:00:00', 'catalogue_stale': False})
+        self.assertEqual(passes['woolworths'], {'last_full_pass': '2026-10-20 05:59:00', 'catalogue_stale': True})
+
+    def test_a_store_with_no_pass_on_record_is_stale(self):
+        passes = pricing.last_full_passes(self.db, now=self.now)
+        self.assertEqual(set(passes), {'coles', 'woolworths', 'aldi', 'iga'})
+        self.assertEqual(passes['aldi'], {'last_full_pass': None, 'catalogue_stale': True})
+
+    def test_only_good_full_passes_count(self):
+        self.run_finished('aldi', '2026-10-14 06:00:00')
+        self.run_finished('aldi', '2026-10-28 06:00:00', blocked=1, completed_pass=0, error='hit a block')
+        self.run_finished('aldi', '2026-10-28 07:00:00', collapsed=1, error='saw only 5')
+        self.run_finished('aldi', '2026-10-28 08:00:00', completed_pass=0, error='came back empty')
+        self.run_finished('aldi', '2026-10-28 09:00:00', completed_pass=None, blocked=None, collapsed=None,
+                          error='RuntimeError: boom')
+        self.db.execute("INSERT INTO crawl_runs(store, started_at) VALUES('aldi', '2026-10-29 05:00:00')")
+        passes = pricing.last_full_passes(self.db, now=self.now)
+        self.assertEqual(passes['aldi'], {'last_full_pass': '2026-10-14 06:00:00', 'catalogue_stale': True})
+
+    def test_settings_store_list_carries_it(self):
+        from app.routes import pricing as routes
+        self.db.executemany('INSERT INTO store_settings(store) VALUES(?)', [(s,) for s in ('coles', 'aldi')])
+        self.run_finished('coles', datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S'))
+        listed = {s['store']: s for s in routes.list_stores(db=self.db)}
+        self.assertFalse(listed['coles']['catalogue_stale'])
+        self.assertIsNotNone(listed['coles']['last_full_pass'])
+        self.assertEqual((listed['aldi']['last_full_pass'], listed['aldi']['catalogue_stale']), (None, True))
+
+    def test_settings_page_shows_it(self):
+        page = (ROOT / 'app' / 'templates' / 'settings.html').read_text()
+        self.assertIn("store.catalogue_stale ? 'pill bad'", page)
+        self.assertIn('catalogueText(store)', page)
+
+
+class FailureAlerts(unittest.TestCase):
+    def test_every_scheduled_job_reports_its_failure(self):
+        for name in CATALOGUE_SERVICES + ('larder-price-refresh.service', 'larder-backup.service'):
+            self.assertEqual(unit(name)['Unit']['OnFailure'], 'larder-failure@%n.service', name)
+
+    def test_the_failure_unit_runs_the_alert_script(self):
+        service = unit('larder-failure@.service')['Service']
+        self.assertTrue(service['ExecStart'].endswith('scripts/failure_alert.py %i'))
+        self.assertEqual(service['Type'], 'oneshot')
+
+    def test_a_failure_is_appended_to_the_log(self):
+        from unittest.mock import patch
+        from scripts import failure_alert
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, root)
+        environ = {'MONITOR_SERVICE_RESULT': 'exit-code', 'MONITOR_EXIT_CODE': 'exited', 'MONITOR_EXIT_STATUS': '1'}
+        with patch.object(database, 'DATA_DIR', root), contextlib.redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(failure_alert.main(['larder-coles-catalogue.service'], environ), 0)
+            self.assertEqual(failure_alert.main(['larder-backup.service'], {}), 0)
+        lines = (root / 'failures.log').read_text().splitlines()
+        self.assertEqual(len(lines), 2)
+        self.assertTrue(lines[0].endswith('larder-coles-catalogue.service failed (exit-code, exited 1)'), lines[0])
+        self.assertTrue(lines[1].endswith('larder-backup.service failed'), lines[1])
+        self.assertIn('larder-coles-catalogue.service failed', err.getvalue())
+        self.assertEqual((root / 'failures.log').stat().st_mode & 0o777, 0o600)
+
+    def test_the_unit_name_is_required(self):
+        from scripts import failure_alert
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(failure_alert.main([], {}), 2)
 
 
 class ProgressCountsMigration(unittest.TestCase):

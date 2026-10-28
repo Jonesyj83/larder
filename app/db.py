@@ -300,6 +300,24 @@ CREATE TABLE IF NOT EXISTS crawl_passes (
     last_products INTEGER
 );
 
+-- One row per catalogue crawl run, written when it starts and filled in when
+-- it ends, so a run that was blocked, went wrong or was killed part way is on
+-- record and not only in a log file. completed_pass marks the run that
+-- finished a whole pass; collapsed marks a pass that saw far fewer products
+-- than the last good one. error says what went wrong, NULL for a good run.
+CREATE TABLE IF NOT EXISTS crawl_runs (
+    id INTEGER PRIMARY KEY,
+    store TEXT NOT NULL,
+    started_at TEXT NOT NULL DEFAULT (datetime('now')),
+    finished_at TEXT,
+    products_seen INTEGER,
+    blocked INTEGER,
+    completed_pass INTEGER,
+    collapsed INTEGER,
+    error TEXT
+);
+CREATE INDEX IF NOT EXISTS crawl_runs_by_store ON crawl_runs(store, finished_at);
+
 CREATE TABLE IF NOT EXISTS iga_catalogue_store (
     id INTEGER PRIMARY KEY CHECK (id = 1),
     store_id TEXT NOT NULL,

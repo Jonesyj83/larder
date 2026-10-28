@@ -163,6 +163,7 @@ th { font-size: .8rem; color: var(--muted); font-weight: 600; background: var(--
   border: 1px solid var(--line);
   color: var(--muted);
 }
+.pill.bad { color: var(--bad); border-color: var(--bad); }
 
 .toast {
   position: fixed;

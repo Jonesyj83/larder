@@ -165,6 +165,18 @@ the nightly linked-price refresh uses these unit files:
 Or a plain cron line does the same thing - see the example in the script's own
 docstring.
 
+Every scheduled unit has `OnFailure=larder-failure@%n.service`. When one fails,
+that runs `scripts/failure_alert.py`, which appends a line saying which unit failed,
+when and how to `data/failures.log` (and to the journal). Nothing is sent anywhere.
+Install it with the others; it's never enabled on its own:
+
+    cp scripts/larder-failure@.service ~/.config/systemd/user/
+    systemctl --user daemon-reload
+
+Every catalogue run is also recorded in the `crawl_runs` table. Settings shows when
+each store's catalogue last got through a good full pass, and flags it once that's
+more than 9 days ago.
+
 ## Updating
 
     ./update.sh

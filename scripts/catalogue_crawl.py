@@ -4,6 +4,8 @@ its own fetch function, and which tables/id column to write into -- the
 resume-on-failure, backoff and append-only history bits are identical
 across the stores so they live here once."""
 import json
+import sqlite3
+import sys
 import time
 
 from app.pricing.stores import discount_was_price
@@ -185,11 +187,34 @@ def main(store, crawl, connect=None):
         connect = database.connect
     db = connect()
     try:
-        result = crawl(db)
+        run_id = db.execute("INSERT INTO crawl_runs(store) VALUES(?)", (store,)).lastrowid
+        db.commit()
+        try:
+            result = crawl(db)
+        except BaseException as exc:
+            _record_failure(db, run_id, f"{type(exc).__name__}: {exc}")
+            raise
+        good = succeeded(result)
+        db.execute("""UPDATE crawl_runs SET finished_at=datetime('now'), products_seen=?, blocked=?,
+                completed_pass=?, collapsed=?, error=? WHERE id=?""",
+            (result["products"], int(result["blocked"]), int(result["complete"] and not result["blocked"]),
+             int(bool(result.get("collapsed"))), None if good else outcome(result), run_id))
+        db.commit()
     finally:
         db.close()
     print(f"{STORE_NAMES[store]} catalogue crawl: {result['products']} new/updated products this run, {outcome(result)}")
-    return 0 if succeeded(result) else 1
+    return 0 if good else 1
+
+
+def _record_failure(db, run_id, error):
+    # The run's own error is the one worth seeing, so a database that won't
+    # take this note (say it's locked) only gets a line in the log.
+    try:
+        db.rollback()
+        db.execute("UPDATE crawl_runs SET finished_at=datetime('now'), error=? WHERE id=?", (error, run_id))
+        db.commit()
+    except sqlite3.Error as exc:
+        print(f"could not record the failed run: {exc}", file=sys.stderr)
 
 
 def succeeded(result):

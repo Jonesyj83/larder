@@ -51,7 +51,11 @@ def check_product(db, product_id, status=404):
 
 @router.get("/stores")
 def list_stores(db=Depends(get_db)):
-    return rows(db.execute("SELECT * FROM store_settings ORDER BY store"))
+    passes = pricing.last_full_passes(db)
+    settings = rows(db.execute("SELECT * FROM store_settings ORDER BY store"))
+    for setting in settings:
+        setting.update(passes.get(setting["store"], {}))
+    return settings
 
 
 @router.put("/stores/{store}")
