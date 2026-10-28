@@ -1,6 +1,7 @@
 """Deletes, seeds and shared counts that must not quietly lose or bring back data."""
 import sqlite3
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -321,6 +322,132 @@ class QuickAddsCountInPieces(unittest.TestCase):
                                                 'ingredients': [{'name': 'Lemons', 'amount': 3, 'unit': 'each'}]})
         lemon = reviewed['ingredients'][0]
         self.assertEqual((lemon['unit_id'], lemon['short'], lemon['note']), (2, 3, ''))
+
+
+class BatchPortions(unittest.TestCase):
+    """Two tabs taking from the same stored batch at once, each on its own connection."""
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory(prefix='larder-batch-')
+        self.path = Path(self.dir.name) / 'larder.db'
+        db = self.connect()
+        db.execute('PRAGMA journal_mode=WAL')
+        db.executescript(SCHEMA)
+        db.execute("INSERT INTO users(id,username,password_hash) VALUES(1,'test','unused')")
+        db.execute("INSERT INTO locations(id,name,is_freezer) VALUES(1,'Freezer',1)")
+        db.commit()
+        db.close()
+
+    def tearDown(self):
+        self.dir.cleanup()
+
+    def connect(self):
+        db = sqlite3.connect(self.path, timeout=10, check_same_thread=False)
+        db.row_factory = sqlite3.Row
+        db.execute('PRAGMA foreign_keys=ON')
+        return db
+
+    def batch(self, portions):
+        db = self.connect()
+        batch_id = db.execute("""INSERT INTO cooked_batches(code,name,location_id,portions_total,portions_left)
+            VALUES('B1','Bolognese',1,?,?)""", (max(portions, 1), portions)).lastrowid
+        db.commit()
+        db.close()
+        return batch_id
+
+    def left(self, batch_id):
+        db = self.connect()
+        found = db.execute('SELECT portions_left FROM cooked_batches WHERE id=?', (batch_id,)).fetchone()
+        db.close()
+        return found[0] if found else None
+
+    def twice(self, fn):
+        barrier = threading.Barrier(2)
+        results = []
+
+        def run():
+            db = self.connect()
+            try:
+                barrier.wait()
+                results.append(('ok', fn(db)))
+            except Exception as e:
+                results.append(('error', e))
+            finally:
+                db.close()
+        threads = [threading.Thread(target=run) for _ in range(2)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(30)
+        return results
+
+    def use(self, batch_id, amount=1):
+        from app.routes.batches import UseIn, use_batch
+        return lambda db: use_batch(batch_id, UseIn(amount=amount), db, USER)
+
+    def test_two_tabs_each_take_a_portion(self):
+        batch_id = self.batch(3)
+        results = self.twice(self.use(batch_id))
+        self.assertEqual([r[0] for r in results], ['ok', 'ok'], results)
+        self.assertEqual(self.left(batch_id), 1)
+
+    def test_only_one_tab_gets_the_last_portion(self):
+        batch_id = self.batch(1.5)
+        results = self.twice(self.use(batch_id))
+        self.assertEqual(sorted(r[0] for r in results), ['error', 'ok'], results)
+        error = next(r[1] for r in results if r[0] == 'error')
+        self.assertEqual((error.status_code, error.detail), (400, 'Only 0.5 portion(s) left'))
+        self.assertEqual(self.left(batch_id), 0.5)
+
+    def test_the_guard_refuses_more_than_is_left(self):
+        from app.routes.batches import take_portions
+        batch_id = self.batch(3)
+        first, second = self.connect(), self.connect()
+        # both read 3 before either writes; the update itself still counts down from the real number
+        self.assertEqual([db.execute('SELECT portions_left FROM cooked_batches').fetchone()[0] for db in (first, second)], [3, 3])
+        self.assertEqual(take_portions(first, batch_id, 2), 1)
+        first.commit()
+        with self.assertRaises(HTTPException) as caught:
+            take_portions(second, batch_id, 2)
+        self.assertEqual(caught.exception.status_code, 400)
+        second.rollback()
+        self.assertEqual(take_portions(second, batch_id, 1), 0)
+        second.commit()
+        self.assertIsNone(self.left(batch_id))
+        with self.assertRaises(HTTPException) as caught:
+            take_portions(first, batch_id, 1)
+        self.assertEqual(caught.exception.status_code, 404)
+        first.close()
+        second.close()
+
+    def test_deleting_a_meal_from_a_batch_puts_the_portion_back(self):
+        from app.routes.mealplan import FromBatchIn, delete_meal, meal_from_batch
+        batch_id = self.batch(3)
+        db = self.connect()
+        first = meal_from_batch(FromBatchIn(day='2026-11-02', slot='dinner', batch_id=batch_id), db, USER)
+        meal_from_batch(FromBatchIn(day='2026-11-03', slot='dinner', batch_id=batch_id), db, USER)
+        self.assertEqual(self.left(batch_id), 1)
+        self.assertEqual(delete_meal(first['meal']['id'], db, USER), {'ok': True})
+        self.assertEqual(self.left(batch_id), 2)
+        delete_meal(first['meal']['id'], db, USER)
+        self.assertEqual(self.left(batch_id), 2)
+        # a plain meal leaves the batch alone
+        plain = add_meal(MealIn(day='2026-11-04', slot='lunch', note='Sandwich'), db, USER)
+        delete_meal(plain['id'], db, USER)
+        self.assertEqual(self.left(batch_id), 2)
+        db.close()
+
+    def test_a_cleared_batch_gets_nothing_back(self):
+        from app.routes.mealplan import FromBatchIn, delete_meal, meal_from_batch
+        batch_id = self.batch(0.5)
+        db = self.connect()
+        last = meal_from_batch(FromBatchIn(day='2026-11-02', slot='dinner', batch_id=batch_id), db, USER)
+        self.assertEqual(last['portions_left'], 0)
+        self.assertIsNone(last['meal']['batch_id'])
+        self.assertIsNone(self.left(batch_id))
+        delete_meal(last['meal']['id'], db, USER)
+        self.assertEqual(db.execute('SELECT COUNT(*) FROM cooked_batches').fetchone()[0], 0)
+        db.close()
 
 
 class OverHttp(unittest.IsolatedAsyncioTestCase):

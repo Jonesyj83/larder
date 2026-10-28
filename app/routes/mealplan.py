@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field
 from .. import stock as st
 from ..auth import current_user
 from ..db import begin, get_db, row, rows
+from .batches import take_portions
 from .shopping import add_item, listed_amount
 from ..ingredients import MAX_SERVINGS, IngredientIn, atomic_save, save_ingredients
 from .stock import canonical_date
@@ -16,6 +17,9 @@ router = APIRouter(prefix="/api", tags=["meal plan"])
 
 SLOTS = ["breakfast", "lunch", "dinner", "snack", "dessert"]
 Slot = Literal["breakfast", "lunch", "dinner", "snack", "dessert"]
+
+# a meal pulled from a stored batch always takes one portion of it
+BATCH_PORTION = 1
 
 # how much of a "normal" portion each setting means
 PORTION_FACTOR = {"small": 0.5, "regular": 1.0, "large": 1.5}
@@ -348,6 +352,14 @@ def edit_meal(meal_id: int, data: MealEdit, db=Depends(get_db), user=Depends(cur
 
 @router.delete("/mealplan/{meal_id}")
 def delete_meal(meal_id: int, db=Depends(get_db), user=Depends(current_user)):
+    """A meal pulled from a stored batch puts its portion back, as long as the
+    batch is still there. The row goes in the same transaction, so deleting
+    twice can't hand the portion back twice."""
+    begin(db)
+    meal = row(db.execute("SELECT batch_id FROM meal_plan WHERE id = ?", (meal_id,)))
+    if meal and meal["batch_id"]:
+        db.execute("""UPDATE cooked_batches SET portions_left = MIN(portions_total, portions_left + ?)
+            WHERE id = ?""", (BATCH_PORTION, meal["batch_id"]))
     db.execute("DELETE FROM meal_plan WHERE id = ?", (meal_id,))
     db.commit()
     return {"ok": True}
@@ -370,14 +382,10 @@ def meal_from_batch(data: FromBatchIn, db=Depends(get_db), user=Depends(current_
         raise HTTPException(404, "That stored meal isn't there anymore")
     cur = db.execute("INSERT INTO meal_plan (day, slot, note, servings, user_id, batch_id) VALUES (?, ?, ?, ?, ?, ?)",
                      (data.day, data.slot, b["name"], 1, user["id"], b["id"]))
-    left = round(b["portions_left"] - 1, 6)
-    if left <= 0:
-        db.execute("UPDATE meal_plan SET batch_id = NULL WHERE batch_id = ?", (b["id"],))
-        db.execute("DELETE FROM cooked_batches WHERE id = ?", (b["id"],))
-    else:
-        db.execute("UPDATE cooked_batches SET portions_left = ? WHERE id = ?", (left, b["id"]))
+    # the last bit of a batch, however small, makes the one meal
+    left = take_portions(db, b["id"], min(BATCH_PORTION, b["portions_left"]))
     meal = row(db.execute("SELECT * FROM meal_plan WHERE id = ?", (cur.lastrowid,)))
-    return {"meal": meal, "portions_left": max(0.0, left)}
+    return {"meal": meal, "portions_left": left}
 
 
 @router.get("/mealplan/needs")

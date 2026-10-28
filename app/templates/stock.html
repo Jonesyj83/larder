@@ -265,7 +265,7 @@ function stockPage() {
     },
     async useBatch(b) {
       try {
-        const r = await api('/api/cooked-batches/' + b.id + '/use', { method: 'PUT', body: { amount: 1 } });
+        const r = await api('/api/cooked-batches/' + b.id + '/use', { method: 'PUT', body: { amount: Math.min(1, b.portions_left) } });
         toast(r.used_up ? b.name + ' is all gone now' : num(r.portions_left) + ' left of ' + b.name);
         this.load();
       } catch (e) { oops(e); }

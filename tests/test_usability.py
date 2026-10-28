@@ -292,10 +292,13 @@ globalThis.api = async (path, opts={}) => { calls.push({path,...opts});
   return {}; };
 globalThis.toast = () => {};
 p.load = () => {};
-await p.useBatch({id: 7, name: 'Chilli con carne', code: 'B7'});
+await p.useBatch({id: 7, name: 'Chilli con carne', code: 'B7', portions_left: 3});
 assert.equal(calls[0].path, '/api/cooked-batches/7/use');
 assert.equal(calls[0].method, 'PUT');
 assert.deepEqual(calls[0].body, {amount: 1});
+// the last half portion is used up, not refused for being under one
+await p.useBatch({id: 7, name: 'Chilli con carne', code: 'B7', portions_left: 0.5});
+assert.deepEqual(calls[1].body, {amount: 0.5});
 """
         r = subprocess.run(['node'], input=pre+script+'\n'+stock+'\n'+'(async()=>{\n'+body+'\n})().catch(e=>{console.error(e);process.exit(1)});',text=True,capture_output=True)
         self.assertEqual(r.returncode,0,r.stderr)
