@@ -8,6 +8,8 @@ import time
 
 from app.pricing.stores import discount_was_price
 
+STORE_NAMES = {"coles": "Coles", "woolworths": "Woolworths", "aldi": "Aldi", "iga": "IGA"}
+
 
 def crawl(db, *, catalogue_table, history_table, progress_table, id_field,
           categories, fetch, delay=12.0, page_size=48, sleep=None, log=print, max_retries=2, classification=False):
@@ -101,3 +103,25 @@ def crawl(db, *, catalogue_table, history_table, progress_table, id_field,
         return {"categories": len(categories), "products": total_written, "blocked": False}
     finally:
         pass
+
+
+def main(store, crawl, connect=None):
+    """Run one store's crawl from its script. Returns the exit status: 0 for
+    a finished pass, 1 when a block stopped it short, so systemd records that
+    run as failed instead of looking just like a good one."""
+    from app import db as database
+    if connect is None:
+        database.init_db()
+        connect = database.connect
+    db = connect()
+    try:
+        result = crawl(db)
+    finally:
+        db.close()
+    name = STORE_NAMES[store]
+    if result["blocked"]:
+        print(f"{name} catalogue crawl: {result['products']} new/updated products this run, "
+              "hit a block, will resume next run")
+        return 1
+    print(f"{name} catalogue crawl: {result['products']} new/updated products this run, finished a full pass")
+    return 0

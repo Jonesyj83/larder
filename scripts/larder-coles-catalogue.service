@@ -4,6 +4,7 @@ Description=Larder weekly Coles catalogue crawl
 [Service]
 Type=oneshot
 WorkingDirectory=/home/jonesy/larder
+Environment=PYTHONUNBUFFERED=1
 ExecStart=/home/jonesy/larder/.venv/bin/python scripts/coles_catalogue_crawl.py
 StandardOutput=append:/home/jonesy/larder/data/coles-catalogue.log
 StandardError=append:/home/jonesy/larder/data/coles-catalogue.log

@@ -18,9 +18,8 @@ import sys
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from app import db as database
 from app.pricing import stores
-from scripts.catalogue_crawl import crawl as _crawl
+from scripts.catalogue_crawl import crawl as _crawl, main as run_main
 
 
 def crawl(db, categories=None, delay=12.0, page_size=48, fetch=None, sleep=None, log=print, max_retries=2):
@@ -43,15 +42,8 @@ def crawl(db, categories=None, delay=12.0, page_size=48, fetch=None, sleep=None,
 
 
 def main():
-    database.init_db()
-    db = database.connect()
-    try:
-        result = crawl(db)
-        status = "hit a block, will resume next run" if result["blocked"] else "finished a full pass"
-        print(f"Coles catalogue crawl: {result['products']} new/updated products this run, {status}")
-    finally:
-        db.close()
+    return run_main("coles", crawl)
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
