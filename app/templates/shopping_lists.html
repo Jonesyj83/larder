@@ -1,3 +1,4 @@
+{% from '_icons.html' import icon %}
 {% extends "base.html" %}
 {% block content %}
 <div class="shopping-page" x-data="shoppingPage()">
@@ -14,7 +15,7 @@
   </div>
 
   <form class="add-bar" x-show="list_id" @submit.prevent="add()">
-    <span class="search-icon" aria-hidden="true">🔍</span>
+    <span class="search-icon">{{ icon('search') }}</span>
     <input class="grow" aria-label="Item to add" placeholder="Add an item — try “milk”, “pasta sauce”, “paper towel”…" x-model="text" list="product-names" autocomplete="off">
     <span class="divider"></span>
     <input class="qty-mini" type="number" step="any" min="0.000001" aria-label="Amount" x-model.number="amount" required>
@@ -40,7 +41,7 @@
         </div>
         <div class="shop-actions">
           <button class="small" x-show="i.product_id" @click="bought(i)">Got it</button>
-          <button class="icon-btn danger-btn" :aria-label="'Remove ' + i.label" @click="remove(i)">✕</button>
+          <button class="icon-btn danger-btn" :aria-label="'Remove ' + i.label" @click="remove(i)">{{ icon('close') }}</button>
         </div>
       </div>
     </template>

@@ -162,7 +162,7 @@ assert.equal(calls.length, 0);
             self.assertIn(['store-chip-product'], parser.parents[name])
         self.assertEqual(tile.count('class="store-price"'), 1)
         self.assertIn("'is-matched'", tile)
-        self.assertIn('style.css?v=23', (ROOT / 'app/templates/base.html').read_text())
+        self.assertIn('style.css?v=24', (ROOT / 'app/templates/base.html').read_text())
 
     def test_order_price_grid_is_capped_left_aligned_and_fluid(self):
         css = (ROOT / 'app/static/style.css').read_text()
@@ -208,13 +208,13 @@ const reversed = buildHistoryChart({stores:stores.slice().reverse().map(entry), 
 const partial = buildHistoryChart({stores:[entry('woolworths'),entry('aldi')], purchases:[]});
 const colours = Object.fromEntries(first.stores.map(s => [s.store,s.colour]));
 assert.deepEqual(colours, {
-  aldi:'#E69F00', coles:'#56B4E9',
-  iga:'#CC79A7', woolworths:'#009E73'
+  aldi:'var(--store-aldi)', coles:'var(--store-coles)',
+  iga:'var(--store-iga)', woolworths:'var(--store-woolworths)'
 });
 assert.deepEqual(reversed.stores.map(s => s.store), stores);
 assert.deepEqual(Object.fromEntries(reversed.stores.map(s => [s.store,s.colour])), colours);
 assert.deepEqual(Object.fromEntries(partial.stores.map(s => [s.store,s.colour])), {
-  aldi:'#E69F00', woolworths:'#009E73'
+  aldi:'var(--store-aldi)', woolworths:'var(--store-woolworths)'
 });
 assert.equal(new Set(Object.values(colours)).size, 4);
 assert.deepEqual(first.stores.map(s => s.points[0].y), [95,95,95,95]);

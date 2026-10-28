@@ -675,7 +675,7 @@ const oops = e => {throw e;};
   assert.equal(svg.children.filter(e => e.tag === 'polyline').length, 1);
   const markers = svg.children.filter(e => e.tag === 'path' && e.attrs.tabindex === 0);
   assert.equal(markers.length, 1);
-  assert.equal(markers[0].attrs.stroke, '#56B4E9');
+  assert.equal(markers[0].attrs.stroke, 'var(--store-coles)');
   assert.equal(markers[0].attrs.fill, 'none');
   assert.match(markers[0].children[0].textContent, /not really cheaper than usual/);
   const circles = svg.children.filter(e => e.tag === 'circle');

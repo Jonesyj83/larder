@@ -271,8 +271,8 @@ function drawHistory(svg, chart) {
   add('text', {x:right, y:height - 10, 'text-anchor':'end'}, chart.end);
   const dot = (p, colour, purchase = false) => {
     const circle = add('circle', {cx:x(p.x), cy:y(p.y), r:purchase || p.fake_special ? 4 : 2,
-      fill:p.fake_special ? 'var(--card)' : colour,
-      stroke:purchase ? 'var(--card)' : colour, tabindex:0});
+      fill:p.fake_special ? 'var(--surface)' : colour,
+      stroke:purchase ? 'var(--surface)' : colour, tabindex:0});
     add('title', {}, p.label, circle);
   };
   const markerPath = (point, store) => {
@@ -296,7 +296,8 @@ function drawHistory(svg, chart) {
   chart.purchases.forEach(p => dot(p, 'var(--text)', true));
 }
 const historyStoreNames = {woolworths:'Woolworths', coles:'Coles', aldi:'Aldi', iga:'IGA'};
-const historyStoreColours = {aldi:'#E69F00', coles:'#56B4E9', iga:'#CC79A7', woolworths:'#009E73'};
+// The same store colours the price chips use, defined once in style.css.
+const historyStoreColours = {aldi:'var(--store-aldi)', coles:'var(--store-coles)', iga:'var(--store-iga)', woolworths:'var(--store-woolworths)'};
 const historyStoreDashes = {aldi:'', coles:'7 3', iga:'2 3', woolworths:'8 2 2 2'};
 function buildHistoryChart(history) {
   const timestamp = p => {

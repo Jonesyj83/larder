@@ -1,3 +1,4 @@
+{% from '_icons.html' import icon %}
 {% extends "base.html" %}
 {% block content %}
 <div class="shopping-page" x-data="shoppingPage()">
@@ -43,7 +44,6 @@
 
   <section class="list-surface">
     <div class="state-block" x-show="!items.length">
-      <div class="state-icon">🧺</div>
       <h3>This list is empty</h3>
       <p>Add something above to start the list.</p>
     </div>
@@ -76,7 +76,7 @@
                 </span>
                 <span class="store-chip-product">
                   <span class="store-match-label" x-text="storeMatchName(i, store.store)"></span>
-                  <span class="store-match-review" style="color:var(--warn)" x-show="storeLink(i, store.store)?.needs_review">Review</span>
+                  <span class="store-match-review" x-show="storeLink(i, store.store)?.needs_review">Review</span>
                   <span class="store-match-size" x-show="storeLink(i, store.store)" x-text="storeLink(i, store.store) ? offerSize(storeLink(i, store.store)) : ''"></span>
                 </span>
               </button>
@@ -143,8 +143,8 @@
               </div>
             </div>
           </div>
-          <button class="icon-btn" x-show="!i.product_id" @click="makeProduct(i)" title="Create product &amp; add to stock">＋</button>
-          <button class="icon-btn danger-btn" :aria-label="'Remove ' + i.label" @click="remove(i)" title="Remove from list">✕</button>
+          <button class="icon-btn" x-show="!i.product_id" @click="makeProduct(i)" :aria-label="'Make ' + i.label + ' a product and add it to stock'" title="Make a product and add to stock">{{ icon('plus') }}</button>
+          <button class="icon-btn danger-btn" :aria-label="'Remove ' + i.label" @click="remove(i)" title="Remove from list">{{ icon('close') }}</button>
         </div>
       </div>
     </template>

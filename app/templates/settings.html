@@ -1,3 +1,4 @@
+{% from '_icons.html' import icon %}
 {% extends "base.html" %}
 {% block content %}
 <div class="configure settings-page" x-data="settingsPage()">
@@ -70,7 +71,7 @@
     <label class="space-top">Avoid (ingredients or dishes)</label>
     <div class="chip-row">
       <template x-for="(d, idx) in prefs.dislikes" :key="d">
-        <span class="chip"><span x-text="d"></span><button type="button" aria-label="Remove" @click="prefs.dislikes.splice(idx,1)">×</button></span>
+        <span class="chip"><span x-text="d"></span><button type="button" :aria-label="'Remove ' + d" @click="prefs.dislikes.splice(idx,1)">{{ icon('close', 16) }}</button></span>
       </template>
       <input aria-label="Add something to avoid" placeholder="type and press enter, e.g. mushrooms" x-model="newDislike"
              @keydown.enter.prevent="addDislike()" @keydown.comma.prevent="addDislike()" @blur="addDislike()">

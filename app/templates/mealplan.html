@@ -1,4 +1,5 @@
 {% from '_date_field.html' import date_field %}
+{% from '_icons.html' import icon %}
 {% extends "base.html" %}
 {% block content %}
 <div class="plan-page" x-data="planPage()">
@@ -34,7 +35,7 @@
                 </span>
                 <span class="muted meal-servings" x-show="m.servings" x-text="'×' + num(m.servings)"></span>
                 <details class="meal-actions" @click.outside="$el.open = false" @keydown.escape.stop="$el.open = false; $el.querySelector('summary').focus()">
-                  <summary :aria-label="'Actions for ' + (m.recipe || m.note)" title="Meal actions">⋯</summary>
+                  <summary :aria-label="'Actions for ' + (m.recipe || m.note)" title="Meal actions">{{ icon('more') }}</summary>
                   <div class="meal-menu">
                     <span class="small" x-text="m.recipe || m.note"></span>
                     <span class="muted small" x-show="m.recipe_id && m.note && m.note != m.recipe" x-text="m.note"></span>

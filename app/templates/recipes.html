@@ -28,7 +28,7 @@
           <div class="small muted" x-text="num(r.servings) + ' servings, ' + r.ingredient_count + ' ingredients'"></div>
           <div class="space-top-small row">
             <span class="stars small" x-text="stars(r.rating)" x-show="r.rating"></span>
-            <span class="spacer grow"></span>
+            <span class="grow"></span>
             <span x-show="r.can_make" class="ok small">can make it</span>
             <span x-show="!r.can_make && r.ingredient_count" class="warn small" x-text="r.missing_count + ' missing'"></span>
           </div>
@@ -80,7 +80,7 @@
           <button x-show="!current.can_make" @click="toShopping()">Put missing on shopping list</button>
           <button class="primary" @click="cookOpen = true; cook.leftover = Math.max(0, Math.round((servings - portionFactor()) * 100) / 100) || ''; cook.location_id = ''">Cooked it (take from stock)</button>
           <button @click="planOpen = true">Add to meal plan</button>
-          <span class="spacer grow"></span>
+          <span class="grow"></span>
           <button @click="edit(current)">Edit</button>
           <button class="danger" @click="remove()">Delete</button>
         </div>
