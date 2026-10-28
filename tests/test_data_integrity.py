@@ -1,9 +1,13 @@
 """Deletes, seeds and shared counts that must not quietly lose or bring back data."""
 import sqlite3
+import tempfile
 import unittest
+from pathlib import Path
+from unittest.mock import patch
 
 from fastapi import HTTPException
 
+from app import db as database
 from app.db import SCHEMA
 from app.routes.core import LocationIn, add_location, delete_location
 from app.routes.mealplan import MealIn, add_meal
@@ -88,6 +92,79 @@ class LocationDelete(unittest.TestCase):
         spare = add_location(LocationIn(name='Garage'), self.db)
         self.assertEqual(delete_location(spare['id'], self.db), {'ok': True})
         self.assertIsNone(self.db.execute('SELECT 1 FROM locations WHERE id=?', (spare['id'],)).fetchone())
+
+
+class DefaultSeeding(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory(prefix='larder-seed-')
+        root = Path(self.dir.name)
+        self.paths = patch.multiple(database, DATA_DIR=root, DB_PATH=root / 'larder.db', UPLOAD_DIR=root / 'uploads')
+        self.paths.start()
+
+    def tearDown(self):
+        self.paths.stop()
+        self.dir.cleanup()
+
+    def names(self, db, table):
+        return {r[0] for r in db.execute(f'SELECT name FROM {table}')}
+
+    def conversions(self, db):
+        return {(r[0], r[1]) for r in db.execute('''SELECT f.name, t.name FROM unit_conversions c
+            JOIN units f ON f.id=c.from_unit_id JOIN units t ON t.id=c.to_unit_id''')}
+
+    def test_fresh_install_gets_every_default(self):
+        database.init_db()
+        db = database.connect()
+        self.assertEqual(self.names(db, 'locations'), {'Fridge', 'Pantry', 'Freezer', 'Work'})
+        self.assertEqual(self.names(db, 'units'),
+                         {u for u, _ in database.DEFAULT_UNITS} | {'oz', 'lb', 'fl oz (US)'})
+        self.assertEqual(self.conversions(db), {(f, t) for f, t, _ in database.BUILTIN_CONVERSIONS})
+        db.close()
+
+    def test_deleted_and_renamed_defaults_stay_gone(self):
+        database.init_db()
+        db = database.connect()
+        db.execute("DELETE FROM locations WHERE name='Work'")
+        db.execute("DELETE FROM units WHERE name='tin'")
+        db.execute("UPDATE units SET name='btl', name_plural='btls' WHERE name='bottle'")
+        db.execute('''DELETE FROM unit_conversions WHERE from_unit_id=(SELECT id FROM units WHERE name='oz')''')
+        db.commit()
+        db.close()
+
+        database.init_db()
+        database.init_db()
+
+        db = database.connect()
+        self.assertEqual(self.names(db, 'locations'), {'Fridge', 'Pantry', 'Freezer'})
+        units = self.names(db, 'units')
+        self.assertNotIn('tin', units)
+        self.assertNotIn('bottle', units)
+        self.assertIn('btl', units)
+        self.assertNotIn(('oz', 'g'), self.conversions(db))
+        self.assertIn(('kg', 'g'), self.conversions(db))
+        db.close()
+
+    def test_install_from_before_the_markers_is_topped_up_once(self):
+        old = sqlite3.connect(database.DB_PATH)
+        old.executescript(SCHEMA)
+        old.execute("INSERT INTO locations(name) VALUES('Fridge')")
+        old.execute("INSERT INTO units(name) VALUES('g')")
+        old.commit()
+        old.close()
+
+        database.init_db()
+        db = database.connect()
+        self.assertEqual(self.names(db, 'locations'), {'Fridge', 'Work'})
+        self.assertIn('kg', self.names(db, 'units'))
+        self.assertIn(('kg', 'g'), self.conversions(db))
+        db.execute("DELETE FROM locations WHERE name='Work'")
+        db.commit()
+        db.close()
+
+        database.init_db()
+        db = database.connect()
+        self.assertEqual(self.names(db, 'locations'), {'Fridge'})
+        db.close()
 
 
 if __name__ == '__main__':

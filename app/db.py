@@ -587,6 +587,41 @@ def repair_was_prices(conn):
     conn.execute("INSERT INTO schema_migrations(name) VALUES('real_was_price_v1')")
 
 
+def _first_time(conn, name):
+    """Whether a one-off step still has to run on this database."""
+    return not conn.execute("SELECT 1 FROM schema_migrations WHERE name=?", (name,)).fetchone()
+
+
+def seed_defaults(conn):
+    """Default locations, units and conversions go in once. A household that
+    deletes or renames one of them afterwards keeps it that way across restarts.
+    An install from before these steps were tracked gets each one a last time."""
+    if _first_time(conn, "seed_locations_v1"):
+        if conn.execute("SELECT COUNT(*) FROM locations").fetchone()[0] == 0:
+            for i, (name, freezer) in enumerate(DEFAULT_LOCATIONS):
+                conn.execute("INSERT INTO locations (name, is_freezer, sort) VALUES (?, ?, ?)", (name, freezer, i))
+        elif not conn.execute("SELECT 1 FROM locations WHERE name='Work' COLLATE NOCASE").fetchone():
+            conn.execute("INSERT OR IGNORE INTO locations(name,is_freezer,sort) VALUES('Work',0,3)")
+        conn.execute("INSERT INTO schema_migrations(name) VALUES('seed_locations_v1')")
+    if _first_time(conn, "seed_units_v1"):
+        conn.executemany("INSERT OR IGNORE INTO units(name, name_plural) VALUES (?, ?)",
+                         DEFAULT_UNITS + [("oz", "oz"), ("lb", "lb"), ("fl oz (US)", "fl oz (US)")])
+        conn.execute("INSERT INTO schema_migrations(name) VALUES('seed_units_v1')")
+    if _first_time(conn, "seed_conversions_v1"):
+        ids = {r["name"].lower(): r["id"] for r in conn.execute("SELECT id, name FROM units")}
+        for source, target, factor in BUILTIN_CONVERSIONS:
+            source_id, target_id = ids.get(source.lower()), ids.get(target.lower())
+            if source_id is None or target_id is None:
+                continue
+            existing = conn.execute("""SELECT 1 FROM unit_conversions
+                WHERE (from_unit_id=? AND to_unit_id=?) OR (from_unit_id=? AND to_unit_id=?)""",
+                (source_id, target_id, target_id, source_id)).fetchone()
+            if not existing:
+                conn.execute("INSERT INTO unit_conversions(from_unit_id,to_unit_id,factor) VALUES (?,?,?)",
+                             (source_id, target_id, factor))
+        conn.execute("INSERT INTO schema_migrations(name) VALUES('seed_conversions_v1')")
+
+
 def _make_private(path, mode):
     # only our own files; anything else (a shared data dir, root-owned
     # files) is left to whoever set it up that way
@@ -709,20 +744,10 @@ def init_db():
             rebuild = True
     if rebuild:
         conn.execute("INSERT INTO household_notes_fts(household_notes_fts) VALUES('rebuild')")
-    if conn.execute("SELECT COUNT(*) FROM locations").fetchone()[0] == 0:
-        for i, (name, freezer) in enumerate(DEFAULT_LOCATIONS):
-            conn.execute("INSERT INTO locations (name, is_freezer, sort) VALUES (?, ?, ?)", (name, freezer, i))
-    if not conn.execute("SELECT 1 FROM locations WHERE name='Work' COLLATE NOCASE").fetchone():
-        conn.execute("INSERT OR IGNORE INTO locations(name,is_freezer,sort) VALUES('Work',0,3)")
     if "price" not in {r["name"] for r in conn.execute("PRAGMA table_info(stock_log)")}:
         conn.execute("ALTER TABLE stock_log ADD COLUMN price REAL")
     if "receipt_id" not in {r["name"] for r in conn.execute("PRAGMA table_info(stock_log)")}:
         conn.execute("ALTER TABLE stock_log ADD COLUMN receipt_id INTEGER REFERENCES receipts(id) ON DELETE SET NULL")
-    if conn.execute("SELECT COUNT(*) FROM units").fetchone()[0] == 0:
-        conn.executemany("INSERT INTO units (name, name_plural) VALUES (?, ?)", DEFAULT_UNITS)
-        ids = {r["name"].lower(): r["id"] for r in conn.execute("SELECT id, name FROM units")}
-        conn.execute("INSERT INTO unit_conversions (from_unit_id, to_unit_id, factor) VALUES (?, ?, 1000)", (ids["kg"], ids["g"]))
-        conn.execute("INSERT INTO unit_conversions (from_unit_id, to_unit_id, factor) VALUES (?, ?, 1000)", (ids["l"], ids["ml"]))
     if "simple_meal" not in {r["name"] for r in conn.execute("PRAGMA table_info(meal_plan)")}:
         conn.execute("ALTER TABLE meal_plan ADD COLUMN simple_meal INTEGER NOT NULL DEFAULT 0")
     # Additive migration: preserve users, meals and existing conversion overrides.
@@ -752,17 +777,7 @@ def init_db():
         conn.execute("ALTER TABLE meal_plan ADD COLUMN batch_id INTEGER REFERENCES cooked_batches(id) ON DELETE SET NULL")
     if "cook_event_id" not in {r["name"] for r in conn.execute("PRAGMA table_info(meal_plan)")}:
         conn.execute("ALTER TABLE meal_plan ADD COLUMN cook_event_id INTEGER REFERENCES planned_cooks(id) ON DELETE SET NULL")
-    conn.executemany("INSERT OR IGNORE INTO units(name, name_plural) VALUES (?, ?)",
-                     DEFAULT_UNITS + [("oz", "oz"), ("lb", "lb"), ("fl oz (US)", "fl oz (US)")])
-    ids = {r["name"].lower(): r["id"] for r in conn.execute("SELECT id, name FROM units")}
-    for source, target, factor in BUILTIN_CONVERSIONS:
-        source_id, target_id = ids[source.lower()], ids[target.lower()]
-        existing = conn.execute("""SELECT 1 FROM unit_conversions
-            WHERE (from_unit_id=? AND to_unit_id=?) OR (from_unit_id=? AND to_unit_id=?)""",
-            (source_id, target_id, target_id, source_id)).fetchone()
-        if not existing:
-            conn.execute("INSERT INTO unit_conversions(from_unit_id,to_unit_id,factor) VALUES (?,?,?)",
-                         (source_id, target_id, factor))
+    seed_defaults(conn)
     conn.commit()
     conn.close()
 

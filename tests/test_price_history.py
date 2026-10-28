@@ -42,7 +42,9 @@ class Prices(unittest.IsolatedAsyncioTestCase):
 
     async def test_existing_locations_and_log_migrate_without_data_loss(self):
         db = database.connect()
+        # an install from before Work was a default location
         db.execute("DELETE FROM locations WHERE name='Work'")
+        db.execute("DELETE FROM schema_migrations WHERE name='seed_locations_v1'")
         db.execute("UPDATE locations SET sort=17 WHERE name='Pantry'")
         db.execute('ALTER TABLE stock_log DROP COLUMN price')
         db.execute("INSERT INTO stock_log(product_id,kind,amount) VALUES(1,'purchase',2)")
