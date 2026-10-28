@@ -525,9 +525,13 @@ INSERT OR IGNORE INTO schema_migrations(name) VALUES('{_mapping}_v1');
         SCHEMA += f"CREATE TRIGGER IF NOT EXISTS {_table}_search_{_event.lower()} AFTER {_event} ON {_table} BEGIN\n{_body}END;\n"
 
 
+CONNECT_TIMEOUT = 15
+
+
 def connect():
-    # fastapi may run the dependency and the endpoint on different threads
-    conn = sqlite3.connect(DB_PATH, check_same_thread=False)
+    # fastapi may run the dependency and the endpoint on different threads;
+    # a write waits out a nightly crawl's lock rather than failing after 5s
+    conn = sqlite3.connect(DB_PATH, check_same_thread=False, timeout=CONNECT_TIMEOUT)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     return conn

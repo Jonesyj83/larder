@@ -83,11 +83,14 @@ def user_from_request(request, db):
         if auth.lower().startswith("bearer "):
             key = auth[7:].strip()
     if key:
-        k = row(db.execute("SELECT id, user_id FROM api_keys WHERE key_hash = ?", (hash_key(key),)))
+        k = row(db.execute("""SELECT id, user_id, last_used IS NULL OR last_used < datetime('now', '-1 hour') AS stale
+            FROM api_keys WHERE key_hash = ?""", (hash_key(key),)))
         if not k:
             return None
-        db.execute("UPDATE api_keys SET last_used = datetime('now') WHERE id = ?", (k["id"],))
-        db.commit()
+        # to the hour is plenty, and a read shouldn't take the write lock every time
+        if k["stale"]:
+            db.execute("UPDATE api_keys SET last_used = datetime('now') WHERE id = ?", (k["id"],))
+            db.commit()
         return row(db.execute("SELECT * FROM users WHERE id = ?", (k["user_id"],)))
 
     uid = request.session.get("user_id")

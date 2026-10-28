@@ -552,6 +552,55 @@ class SpecialPriceHistory(unittest.TestCase):
         self.assertEqual([(c['price'], c['price_basis'], c['on_special']) for c in self.checks()], [(2.5, '{}', 0)])
 
 
+class ApiKeyUse(unittest.TestCase):
+    def setUp(self):
+        from app.auth import hash_key
+        self.db = memory_db()
+        self.db.execute("INSERT INTO api_keys(id,user_id,key_hash,prefix) VALUES(1,1,?,'lk_')", (hash_key('lk_test'),))
+        self.db.commit()
+        self.writes = []
+        self.db.set_trace_callback(lambda sql: self.writes.append(sql) if sql.lstrip().upper().startswith('UPDATE') else None)
+
+    def tearDown(self):
+        self.db.close()
+
+    def call(self):
+        from types import SimpleNamespace
+        from app.auth import user_from_request
+        return user_from_request(SimpleNamespace(session={}, headers={'x-api-key': 'lk_test'}), self.db)
+
+    def last_used(self):
+        return self.db.execute('SELECT last_used FROM api_keys WHERE id=1').fetchone()[0]
+
+    def test_reads_in_the_same_hour_write_once(self):
+        self.assertEqual(self.call()['id'], 1)
+        first = self.last_used()
+        self.assertIsNotNone(first)
+        for _ in range(3):
+            self.assertEqual(self.call()['id'], 1)
+            self.assertFalse(self.db.in_transaction)
+        self.assertEqual(len(self.writes), 1, self.writes)
+        self.assertEqual(self.last_used(), first)
+
+    def test_an_hour_later_it_is_refreshed(self):
+        self.db.execute("UPDATE api_keys SET last_used=datetime('now','-2 hours') WHERE id=1")
+        self.db.commit()
+        stale = self.last_used()
+        self.writes.clear()
+        self.call()
+        self.assertEqual(len(self.writes), 1)
+        self.assertGreater(self.last_used(), stale)
+
+    def test_connections_wait_for_a_busy_database(self):
+        with tempfile.TemporaryDirectory(prefix='larder-timeout-') as d, \
+                patch.multiple(database, DATA_DIR=Path(d), DB_PATH=Path(d) / 'larder.db'), \
+                patch.object(database.sqlite3, 'connect', wraps=sqlite3.connect) as connect:
+            db = database.connect()
+            self.assertEqual(connect.call_args.kwargs['timeout'], 15)
+            self.assertEqual(db.execute('PRAGMA busy_timeout').fetchone()[0], 15000)
+            db.close()
+
+
 class OverHttp(unittest.IsolatedAsyncioTestCase):
     """A throwaway database behind the real routers, so an unhandled error
     shows up as the 500 a browser would get."""
