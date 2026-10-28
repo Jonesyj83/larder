@@ -345,16 +345,6 @@ CREATE TABLE IF NOT EXISTS stock (
     opened INTEGER NOT NULL DEFAULT 0
 );
 
-CREATE TABLE IF NOT EXISTS receipts (
-    id INTEGER PRIMARY KEY,
-    store TEXT NOT NULL DEFAULT '',
-    purchased_on TEXT NOT NULL DEFAULT (date('now')),
-    total REAL,
-    note TEXT NOT NULL DEFAULT '',
-    added_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
-    created_at TEXT NOT NULL DEFAULT (datetime('now'))
-);
-
 CREATE TABLE IF NOT EXISTS stock_log (
     id INTEGER PRIMARY KEY,
     product_id INTEGER NOT NULL REFERENCES products(id) ON DELETE CASCADE,
@@ -363,7 +353,6 @@ CREATE TABLE IF NOT EXISTS stock_log (
     amount REAL NOT NULL,
     location_id INTEGER,
     price REAL,
-    receipt_id INTEGER REFERENCES receipts(id) ON DELETE SET NULL,
     at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
@@ -629,6 +618,18 @@ def drop_nutrition_tables(conn):
     conn.execute("INSERT INTO schema_migrations(name) VALUES('drop_nutrition_tables_v1')")
 
 
+def drop_receipts(conn):
+    """Receipts never had a page and no purchase was ever linked to one. The
+    stock log's link column goes first: left pointing at a missing table, it
+    would make every later write to the stock log fail."""
+    if not _first_time(conn, "drop_receipts_v1"):
+        return
+    if "receipt_id" in {r["name"] for r in conn.execute("PRAGMA table_info(stock_log)")}:
+        conn.execute("ALTER TABLE stock_log DROP COLUMN receipt_id")
+    conn.execute("DROP TABLE IF EXISTS receipts")
+    conn.execute("INSERT INTO schema_migrations(name) VALUES('drop_receipts_v1')")
+
+
 def seed_defaults(conn):
     """Default locations, units and conversions go in once. A household that
     deletes or renames one of them afterwards keeps it that way across restarts.
@@ -736,6 +737,7 @@ def init_db():
     conn.executescript("BEGIN IMMEDIATE;\n" + SCHEMA)
     drop_suggestion_tables(conn)
     drop_nutrition_tables(conn)
+    drop_receipts(conn)
     repair_was_prices(conn)
     # Retain the selling unit separately from comparative unit prices.
     for table in ('store_price_checks', 'coles_catalogue', 'coles_catalogue_history',
@@ -846,8 +848,6 @@ def init_db():
         conn.execute("INSERT INTO household_notes_fts(household_notes_fts) VALUES('rebuild')")
     if "price" not in {r["name"] for r in conn.execute("PRAGMA table_info(stock_log)")}:
         conn.execute("ALTER TABLE stock_log ADD COLUMN price REAL")
-    if "receipt_id" not in {r["name"] for r in conn.execute("PRAGMA table_info(stock_log)")}:
-        conn.execute("ALTER TABLE stock_log ADD COLUMN receipt_id INTEGER REFERENCES receipts(id) ON DELETE SET NULL")
     if "simple_meal" not in {r["name"] for r in conn.execute("PRAGMA table_info(meal_plan)")}:
         conn.execute("ALTER TABLE meal_plan ADD COLUMN simple_meal INTEGER NOT NULL DEFAULT 0")
     # Additive migration: preserve users, meals and existing conversion overrides.

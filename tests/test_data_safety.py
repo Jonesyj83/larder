@@ -118,6 +118,40 @@ class NutritionTables(unittest.TestCase):
         self.assertNotIn('nutri', database.SCHEMA)
 
 
+class ReceiptsTable(unittest.TestCase):
+    def test_old_install_loses_the_table_and_the_stock_log_still_takes_purchases(self):
+        from app import stock
+        with tempfile.TemporaryDirectory(prefix='larder-receipts-') as d:
+            root = Path(d)
+            old_install(root, """
+                CREATE TABLE receipts (id INTEGER PRIMARY KEY, store TEXT NOT NULL DEFAULT '',
+                    purchased_on TEXT NOT NULL DEFAULT (date('now')), total REAL,
+                    note TEXT NOT NULL DEFAULT '', added_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+                    created_at TEXT NOT NULL DEFAULT (datetime('now')));
+                ALTER TABLE stock_log ADD COLUMN receipt_id INTEGER REFERENCES receipts(id) ON DELETE SET NULL;
+                INSERT INTO stock_log(product_id,user_id,kind,amount,price) VALUES(1,1,'purchase',500,2.5);
+            """)
+            with patch.multiple(database, DATA_DIR=root, DB_PATH=root / 'larder.db', UPLOAD_DIR=root / 'uploads'):
+                database.init_db()
+                database.init_db()
+                db = database.connect()
+                tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+                self.assertNotIn('receipts', tables)
+                self.assertNotIn('receipt_id', {r[1] for r in db.execute('PRAGMA table_info(stock_log)')})
+                self.assertEqual(db.execute("SELECT COUNT(*) FROM schema_migrations WHERE name='drop_receipts_v1'").fetchone()[0], 1)
+                self.assertEqual(tuple(db.execute('SELECT kind,amount,price FROM stock_log').fetchone()), ('purchase', 500, 2.5))
+                stock.purchase(db, 1, 250, price=1.25, user_id=1)
+                db.execute('DELETE FROM stock_log WHERE id=1')
+                db.commit()
+                self.assertEqual([tuple(r) for r in db.execute('SELECT amount,price FROM stock_log')], [(250, 1.25)])
+                self.assertEqual(db.execute('PRAGMA integrity_check').fetchone()[0], 'ok')
+                self.assertEqual(db.execute('PRAGMA foreign_key_check').fetchall(), [])
+                db.close()
+
+    def test_new_install_never_creates_it(self):
+        self.assertNotIn('receipt', database.SCHEMA)
+
+
 class FileModes(unittest.TestCase):
     def setUp(self):
         # what a normal login shell hands the service
