@@ -11,6 +11,7 @@ import sqlite3
 import sys
 import time
 
+from app.pricing import price_observation
 from app.pricing.stores import discount_was_price
 
 STORE_NAMES = {"coles": "Coles", "woolworths": "Woolworths", "aldi": "Aldi", "iga": "IGA"}
@@ -28,7 +29,7 @@ def crawl(db, *, catalogue_table, history_table, progress_table, id_field,
     store = catalogue_table.removesuffix("_catalogue")
     extra_column = ", classification" if classification else ""
     extra_value = ",?" if classification else ""
-    extra_update = ", classification=excluded.classification" if classification else ""
+    extra_update = ", classification=CASE WHEN ? THEN classification ELSE excluded.classification END" if classification else ""
 
     def saved_progress():
         return {r["category"]: r for r in db.execute(
@@ -63,6 +64,12 @@ def crawl(db, *, catalogue_table, history_table, progress_table, id_field,
         # Resuming a pass that began before passes were dated.
         db.execute("INSERT OR IGNORE INTO crawl_passes(store, started_at) VALUES(?, NULL)", (store,))
     db.commit()
+    pass_started = db.execute("SELECT started_at FROM crawl_passes WHERE store=?", (store,)).fetchone()["started_at"]
+    # Products already written this pass, by id. A product listed in more
+    # than one category keeps the first one it was seen in, so its category
+    # doesn't flip with crawl order, and its price is only written again if
+    # it has actually changed since.
+    written = set()
     total_written = 0
     suspect = []
     requested = False
@@ -129,24 +136,42 @@ def crawl(db, *, catalogue_table, history_table, progress_table, id_field,
                 # Whatever a store's adapter sends, only a real discount
                 # is kept as a was price in the snapshot or the history.
                 p = dict(p, was_price=discount_was_price(p["price"], p["was_price"]))
+                item_id = p[id_field]
+                # Written by an earlier run of this same pass counts too, when
+                # a block meant the pass was finished off by a later run.
+                stored = db.execute(f"SELECT updated_at FROM {catalogue_table} WHERE {id_field}=?", (item_id,)).fetchone()
+                repeat = item_id in written or bool(stored and pass_started and stored["updated_at"] > pass_started)
+                written.add(item_id)
                 db.execute(f"""INSERT INTO {catalogue_table}
                         ({id_field}, name, brand, size, price, was_price, unit_price, unit_measure, price_basis, category{extra_column}, updated_at)
                     VALUES (?,?,?,?,?,?,?,?,?,?{extra_value},datetime('now'))
                     ON CONFLICT({id_field}) DO UPDATE SET
                         name=excluded.name, brand=excluded.brand, size=excluded.size,
                         price=excluded.price, was_price=excluded.was_price, unit_price=excluded.unit_price,
-                        unit_measure=excluded.unit_measure, price_basis=excluded.price_basis, category=excluded.category{extra_update}, updated_at=excluded.updated_at""",
-                    (p[id_field], p["name"], p["brand"], p["size"], p["price"], p["was_price"],
+                        unit_measure=excluded.unit_measure, price_basis=excluded.price_basis,
+                        category=CASE WHEN ? THEN category ELSE excluded.category END{extra_update}, updated_at=excluded.updated_at""",
+                    (item_id, p["name"], p["brand"], p["size"], p["price"], p["was_price"],
                      p["unit_price"], p["unit_measure"], json.dumps(p.get("price_basis") or {}), category) +
-                    ((json.dumps(p.get("classification") or {}, ensure_ascii=False),) if classification else ()))
+                    ((json.dumps(p.get("classification") or {}, ensure_ascii=False),) if classification else ()) +
+                    (repeat,) + ((repeat,) if classification else ()))
+                if repeat:
+                    latest = db.execute(f"""SELECT * FROM {history_table} WHERE {id_field}=?
+                        ORDER BY checked_at DESC, id DESC LIMIT 1""", (item_id,)).fetchone()
+                    if latest and price_observation(dict(latest)) == price_observation(p):
+                        continue
+                else:
+                    total_written += 1
                 # Append-only -- this is what the price-history graph and
                 # fake-special checks actually read from. The row above
                 # only ever holds the latest snapshot for fast matching.
+                # Every pass adds one row per product even when the price
+                # hasn't moved: the usual price is a median over those
+                # weekly sightings, and a "special" at the same price week
+                # after week is only caught because each week is on record.
                 db.execute(f"""INSERT INTO {history_table}
                         ({id_field}, price, was_price, unit_price, unit_measure, price_basis, checked_at)
                     VALUES (?,?,?,?,?,?,datetime('now'))""",
-                    (p[id_field], p["price"], p["was_price"], p["unit_price"], p["unit_measure"], json.dumps(p.get("price_basis") or {})))
-                total_written += 1
+                    (item_id, p["price"], p["was_price"], p["unit_price"], p["unit_measure"], json.dumps(p.get("price_basis") or {})))
             seen += len(products)
             # The page that comes back short is the last one, whatever size
             # the store's pages have drifted to; so is the page that brings

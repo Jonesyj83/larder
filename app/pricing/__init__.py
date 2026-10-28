@@ -429,7 +429,7 @@ def record_price(db, link_id, candidate=None, checked_at=None):
     db.execute(f"INSERT INTO store_price_checks({columns}) VALUES({','.join('?' for _ in values)})", values)
 
 
-def _observation(values):
+def price_observation(values):
     """The parts of a price observation that matter, comparable across a
     catalogue row and a recorded check."""
     basis = values.get("price_basis") or {}
@@ -448,7 +448,7 @@ def record_new_price(db, link_id, candidate):
     Earlier observations are never changed. Returns whether it was recorded."""
     latest = db.execute("""SELECT * FROM store_price_checks WHERE link_id=?
         ORDER BY checked_at DESC,id DESC LIMIT 1""", (link_id,)).fetchone()
-    if latest and _observation(dict(latest)) == _observation(candidate):
+    if latest and price_observation(dict(latest)) == price_observation(candidate):
         return False
     record_price(db, link_id, candidate)
     return True
@@ -480,7 +480,7 @@ def link_price(db, link):
     # still has the same price (a pick from search is that crawl's price,
     # whenever it was saved), otherwise as of the recorded observation.
     as_of = check["checked_at"] if check else None
-    if check and item and item["fresh"] and _observation(item) == _observation(check):
+    if check and item and item["fresh"] and price_observation(item) == price_observation(check):
         as_of = item["updated_at"]
     return {"latest_check": check,
             "price_as_of": as_of,
@@ -522,15 +522,15 @@ def refresh_link_price(db, link):
         return "missing"
     if not item["fresh"]:
         return "stale"
-    observed = _observation(item)
+    observed = price_observation(item)
     latest = db.execute("""SELECT * FROM store_price_checks WHERE link_id=?
         ORDER BY checked_at DESC,id DESC LIMIT 1""", (link["id"],)).fetchone()
-    if latest and _observation(dict(latest)) == observed:
+    if latest and price_observation(dict(latest)) == observed:
         return "unchanged"
     # Already recorded for this crawl, behind a newer manual choice.
     for check in db.execute("SELECT * FROM store_price_checks WHERE link_id=? AND checked_at=?",
                             (link["id"], item["updated_at"])):
-        if _observation(dict(check)) == observed:
+        if price_observation(dict(check)) == observed:
             return "unchanged"
     record_price(db, link["id"], item, checked_at=item["updated_at"])
     return "recorded"
