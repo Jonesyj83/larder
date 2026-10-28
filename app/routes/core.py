@@ -69,8 +69,15 @@ def edit_location(loc_id: int, data: LocationIn, db=Depends(get_db)):
 
 @router.delete("/locations/{loc_id}")
 def delete_location(loc_id: int, db=Depends(get_db)):
-    db.execute("DELETE FROM locations WHERE id = ?", (loc_id,))
-    db.commit()
+    stored = db.execute("SELECT COUNT(*) FROM cooked_batches WHERE location_id = ?", (loc_id,)).fetchone()[0]
+    if stored:
+        raise HTTPException(400, f"Still holds {stored} stored meal(s), move or use them first")
+    try:
+        db.execute("DELETE FROM locations WHERE id = ?", (loc_id,))
+        db.commit()
+    except sqlite3.IntegrityError:
+        db.rollback()
+        raise HTTPException(400, "Location still holds stored meals, move or use them first")
     return {"ok": True}
 
 

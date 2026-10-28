@@ -2,9 +2,12 @@
 import sqlite3
 import unittest
 
+from fastapi import HTTPException
+
 from app.db import SCHEMA
+from app.routes.core import LocationIn, add_location, delete_location
 from app.routes.mealplan import MealIn, add_meal
-from app.routes.recipes import RecipeIn, add_recipe, delete_recipe
+from app.routes.recipes import RecipeIn, add_recipe, cook, delete_recipe
 
 USER = {'id': 1}
 
@@ -57,6 +60,34 @@ class RecipeDelete(unittest.TestCase):
         recipe = add_recipe(RecipeIn(name='Soup', servings=2), self.db, USER)
         self.assertEqual(delete_recipe(recipe['id'], self.db, USER), {'ok': True, 'detached_meals': 0})
         self.assertEqual(delete_recipe(recipe['id'], self.db, USER), {'ok': True, 'detached_meals': 0})
+
+
+class LocationDelete(unittest.TestCase):
+    def setUp(self):
+        self.db = memory_db()
+
+    def tearDown(self):
+        self.db.close()
+
+    def test_location_with_stored_meals_says_so(self):
+        shed = add_location(LocationIn(name='Chest freezer', is_freezer=True), self.db)
+        recipe = add_recipe(RecipeIn(name='Curry', servings=4), self.db, USER)
+        for _ in range(2):
+            cook(recipe['id'], 4, 3, shed['id'], self.db, USER)
+
+        with self.assertRaises(HTTPException) as caught:
+            delete_location(shed['id'], self.db)
+
+        self.assertEqual(caught.exception.status_code, 400)
+        self.assertIn('2 stored meal', caught.exception.detail)
+        self.assertIsNotNone(self.db.execute('SELECT 1 FROM locations WHERE id=?', (shed['id'],)).fetchone())
+        self.assertEqual(self.db.execute('SELECT COUNT(*) FROM cooked_batches WHERE location_id=?',
+                                         (shed['id'],)).fetchone()[0], 2)
+
+    def test_empty_location_still_deletes(self):
+        spare = add_location(LocationIn(name='Garage'), self.db)
+        self.assertEqual(delete_location(spare['id'], self.db), {'ok': True})
+        self.assertIsNone(self.db.execute('SELECT 1 FROM locations WHERE id=?', (spare['id'],)).fetchone())
 
 
 if __name__ == '__main__':
