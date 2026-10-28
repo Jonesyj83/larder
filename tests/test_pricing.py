@@ -87,71 +87,32 @@ class SchemaAndRefresh(unittest.TestCase):
             pricing.link_product(self.db, pid, store, str(number), 'Milk')
         self.db.commit()
 
-    def test_breaker_stops_one_store_and_continues_others_with_pacing(self):
-        self.add_links('coles', 6)
-        self.add_links('woolworths', 1)
-        self.add_links('aldi', 1)
-        self.db.execute("UPDATE store_settings SET enabled=0 WHERE store='aldi'")
-        self.db.commit()
-        def fetch(store, name, postcode):
-            if store == 'coles':
-                raise httpx.ReadTimeout('unavailable')
-            return [dict(CANDIDATE, store_item_id='0')]
-        fetch = MagicMock(side_effect=fetch)
-        sleep = MagicMock()
-        with self.assertLogs(level='WARNING'):
-            result = refresh_prices(self.db, fetch, sleep)
-        self.assertEqual(result, dict(products_checked=4, prices_updated=1, circuit_breakers=['coles']))
-        self.assertEqual(fetch.call_count, 4)
-        self.assertEqual(sleep.call_count, 3)
-        sleep.assert_called_with(1.5)
-        self.assertEqual(self.db.execute('SELECT COUNT(*) FROM store_price_checks').fetchone()[0], 4)
-
-    def test_nightly_missing_matches_are_bounded_and_paced(self):
+    def test_nightly_missing_matches_are_bounded_and_not_paced(self):
         self.db.execute("UPDATE store_settings SET enabled=(store='coles')")
         self.db.execute("INSERT INTO products(name,unit_id) VALUES('Bread',1)")
-        fetch = MagicMock(return_value=[CANDIDATE])
-        sleep = MagicMock()
-        refresh_prices(self.db, fetch, sleep, match_limit=1)
-        fetch.assert_called_once_with('coles', 'Milk 2L', '')
-        self.assertEqual(self.db.execute('SELECT COUNT(*) FROM product_store_links').fetchone()[0], 1)
-        refresh_prices(self.db, fetch, sleep, match_limit=1)
-        self.assertEqual(fetch.call_count, 3)
-        self.assertEqual(sleep.call_count, 1)
-
-    def test_missing_matches_share_refresh_breaker(self):
-        self.add_links('coles', 3)
-        self.db.execute("UPDATE store_settings SET enabled=(store='coles')")
-        self.db.commit()
-        fetch = MagicMock(side_effect=ValueError('offline'))
-        with self.assertLogs(level='WARNING'):
-            refresh_prices(self.db, fetch, lambda _: None, match_limit=100)
-        self.assertEqual(fetch.call_count, 3)
-
-    def test_missing_matches_trip_their_own_breaker(self):
-        self.add_links('aldi', 5)
-        self.db.execute("UPDATE store_settings SET enabled=(store='coles')")
-        self.db.commit()
-        fetch = MagicMock(return_value=stores.FailedResults())
-        sleep = MagicMock()
-        with self.assertLogs(level='WARNING'):
-            result = refresh_prices(self.db, fetch, sleep, match_limit=100)
-        self.assertEqual(fetch.call_count, 3)
-        self.assertEqual(sleep.call_count, 2)
-        self.assertEqual(result['circuit_breakers'], ['coles'])
+        search = MagicMock(return_value=[CANDIDATE])
+        with patch.object(pricing, 'search', search), patch('time.sleep') as sleep:
+            refresh_prices(self.db, match_limit=1)
+            search.assert_called_once_with('coles', 'Milk 2L', '', conn=self.db)
+            self.assertEqual(self.db.execute('SELECT COUNT(*) FROM product_store_links').fetchone()[0], 1)
+            refresh_prices(self.db, match_limit=1)
+            self.assertEqual(search.call_count, 2)
+            refresh_prices(self.db)
+        sleep.assert_not_called()
 
     def test_only_and_exclude_stores_scope_both_the_refresh_and_the_matching(self):
         self.add_links('coles', 2)
         self.db.execute("UPDATE store_settings SET enabled=1")
         self.db.commit()
-        fetch = MagicMock(return_value=[CANDIDATE])
-        result = refresh_prices(self.db, fetch, lambda _: None, match_limit=10, only_stores=('coles',))
-        self.assertTrue(all(call.args[0] == 'coles' for call in fetch.call_args_list))
-        self.assertEqual(result['circuit_breakers'], [])
-        fetch.reset_mock()
-        result = refresh_prices(self.db, fetch, lambda _: None, match_limit=10, exclude_stores=('coles',))
-        self.assertTrue(all(call.args[0] != 'coles' for call in fetch.call_args_list))
-        self.assertEqual(result['circuit_breakers'], [])
+        search = MagicMock(return_value=[CANDIDATE])
+        with patch.object(pricing, 'search', search):
+            result = refresh_prices(self.db, only_stores=('coles',))
+            self.assertTrue(all(call.args[0] == 'coles' for call in search.call_args_list))
+            self.assertEqual(result['links_checked'], 2)
+            search.reset_mock()
+            result = refresh_prices(self.db, exclude_stores=('coles',))
+            self.assertTrue(all(call.args[0] != 'coles' for call in search.call_args_list))
+            self.assertEqual(result['links_checked'], 0)
 
     def test_auto_match_live_with_history_asks_every_store_concurrently(self):
         self.db.execute("INSERT INTO order_history(product_id,amount,unit_id) VALUES(1,1,1)")
@@ -194,23 +155,6 @@ class SchemaAndRefresh(unittest.TestCase):
         with patch.object(pricing, 'search', side_effect=flaky_search), self.assertLogs(level='WARNING'):
             matched = pricing.auto_match_live(self.db, 1, 'Milk 2L', excluded_stores=('coles',))
         self.assertEqual([m['store'] for m in matched], ['woolworths'])
-
-
-    def test_exact_id_missing_id_and_append_only_history(self):
-        link = pricing.link_product(self.db, 1, 'coles', '123', 'Milk 2L')
-        self.db.commit()
-        refresh_prices(self.db, lambda *args: [dict(CANDIDATE, store_item_id='other'), CANDIDATE], lambda _: None)
-        refresh_prices(self.db, lambda *args: [dict(CANDIDATE, store_item_id='other')], lambda _: None)
-        self.assertEqual([r[0] for r in self.db.execute('SELECT price FROM store_price_checks WHERE link_id=? ORDER BY id', (link,))], [3.4, None])
-
-    def test_breaker_resets_on_success_and_counts_parse_failures(self):
-        self.add_links('coles', 7)
-        fetch = MagicMock(side_effect=[ValueError('parse'), ValueError('parse'), [],
-                                      stores.FailedResults(), {}, stores.FailedResults()])
-        with self.assertLogs(level='WARNING'):
-            result = refresh_prices(self.db, fetch, lambda _: None)
-        self.assertEqual(result['products_checked'], 6)
-        self.assertEqual(result['circuit_breakers'], ['coles'])
 
 
 class PricingAPI(unittest.IsolatedAsyncioTestCase):
@@ -311,7 +255,7 @@ class PricingAPI(unittest.IsolatedAsyncioTestCase):
         response = await self.client.post('/api/pricing/products/1/link', json=dict(body, price=-1))
         self.assertEqual(response.status_code, 422)
 
-    async def test_bulk_missing_links_results_pacing_and_failure_isolation(self):
+    async def test_bulk_missing_links_results_and_failure_isolation(self):
         self.db.execute("UPDATE store_settings SET enabled=0 WHERE store NOT IN ('coles','iga')")
         self.db.execute("INSERT INTO products(id,name,unit_id) VALUES(2,'Capsicum',1),(3,'Bread',1)")
         pricing.link_product(self.db, 1, 'coles', 'kept', 'Existing milk')
@@ -328,7 +272,7 @@ class PricingAPI(unittest.IsolatedAsyncioTestCase):
             return {'Bread': [dict(CANDIDATE, name='Bread')]}.get(query, [])
 
         with patch.object(pricing, '_catalogue_lookup', side_effect=catalogue_lookup), \
-             patch.object(pricing.time, 'sleep') as sleep, self.assertLogs(level='WARNING'):
+             patch('time.sleep') as sleep, self.assertLogs(level='WARNING'):
             response = await self.client.post('/api/pricing/products/auto-match')
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json(), {
@@ -336,9 +280,8 @@ class PricingAPI(unittest.IsolatedAsyncioTestCase):
                         {'product_id':3,'name':'Bread','store':'iga'}],
             'unmatched': [{'product_id':1,'name':'Milk 2L'}, {'product_id':2,'name':'Capsicum'},
                           {'product_id':3,'name':'Bread'}]})
-        # Each missing store is searched once; no seed-driven retries.
-        self.assertEqual(sleep.call_count, 4)
-        sleep.assert_called_with(1.5)
+        # Each missing store is searched once, locally, so nothing waits.
+        sleep.assert_not_called()
         self.assertEqual(self.db.execute("SELECT store_item_id FROM product_store_links WHERE product_id=1").fetchone()[0], 'kept')
         self.searches['aldi'].assert_not_called()
         self.searches['coles'].assert_not_called()

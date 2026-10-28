@@ -1,105 +1,59 @@
 #!/usr/bin/env python3
-"""Refresh this household's matched items and retry missing store matches, outside the web process.
+"""Nightly upkeep for this household's store links, outside the web process.
 
 Run from a checkout with its virtual environment and LARDER_DATA set to the
 same directory as the web service. Example cron entry (nightly at 03:15):
 15 3 * * * cd /opt/larder && LARDER_DATA=/var/lib/larder .venv/bin/python scripts/refresh_prices.py >> /var/log/larder-prices.log 2>&1
 
-Requests are paced by 1.5 seconds. Three consecutive failures disable a store
-for this run. Missing IDs and unavailable prices append an unknown observation;
-old observations remain available as history. Missing matches get up to 100 paced
-searches per nightly run; existing links are preserved.
+Store prices come from the weekly catalogue crawls (scripts/*_catalogue_crawl.py),
+not from asking the stores. Each night this:
 
-Coles no longer needs special handling here -- matching against it is just a
-local lookup against the catalogue crawled on a schedule (see
-scripts/coles_catalogue_crawl.py), not a live request, so it runs alongside
-every other store.
+- looks up every linked item in its store's local catalogue by its retailer ID
+  and records a price observation only when the catalogue shows a different
+  price from the last one recorded, dated by the crawl that saw it. A product
+  missing from the last two crawls records nothing; the app shows when it was
+  last seen instead.
+- tries to match products to the stores they aren't linked to yet, against the
+  same local catalogues.
+- refreshes Aldi's dated Special Buys, the one step that goes over the network.
+
+None of the catalogue work makes a request, so none of it is paced.
 """
 import logging
 from pathlib import Path
 import sys
-import time
 
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app import db as database
-from app.pricing import auto_match_all, record_price, search
+from app.pricing import auto_match_all, refresh_link_price
 
 log = logging.getLogger(__name__)
 
 
-def refresh_prices(db, fetch=None, sleep=None, delay=1.5, match_limit=0, only_stores=None, exclude_stores=()):
-    fetch = fetch or search
-    sleep = sleep or time.sleep
-    failures = {}
+def refresh_prices(db, match_limit=None, only_stores=None, exclude_stores=(), match=True):
     skipped = set(exclude_stores)
     if only_stores:
         enabled = {r["store"] for r in db.execute("SELECT store FROM store_settings WHERE enabled=1")}
         skipped |= enabled - set(only_stores)
-    broken = set(skipped)  # one shared, mutable set -- auto_match_all below needs to see breaker trips live
-    checked = updated = 0
-    requested = False
-    links = db.execute("""SELECT l.*,s.postcode FROM product_store_links l
+    outcomes = {"recorded": 0, "unchanged": 0, "stale": 0, "missing": 0}
+    links = db.execute("""SELECT l.* FROM product_store_links l
         JOIN store_settings s ON s.store=l.store WHERE s.enabled=1 ORDER BY l.store,l.id""").fetchall()
     for link in links:
-        store = link["store"]
-        if store in broken:
+        if link["store"] in skipped:
             continue
-        if requested:
-            sleep(delay)
-        requested = True
-        checked += 1
-        candidate = None
-        try:
-            results = fetch(store, link["store_name"], link["postcode"])
-            if getattr(results, "failed", False):
-                raise ValueError("Store lookup failed")
-            if not isinstance(results, list) or any(not isinstance(p, dict) or "store_item_id" not in p for p in results):
-                raise ValueError("Malformed store results")
-            candidate = next((p for p in results if str(p["store_item_id"]) == link["store_item_id"]), None)
-            with db:
-                record_price(db, link["id"], candidate)
-            if candidate and candidate.get("price") is not None:
-                updated += 1
-            failures[store] = 0
-        except Exception:
-            db.rollback()
-            failures[store] = failures.get(store, 0) + 1
-            log.warning("Price check failed for %s item %s", store, link["store_item_id"], exc_info=True)
-            with db:
-                record_price(db, link["id"])
-            if failures[store] >= 3:
-                broken.add(store)
-                log.warning("Circuit breaker: %s stopped after three consecutive failures", store)
-    if match_limit:
-        def pace_match():
-            nonlocal requested
-            if requested:
-                sleep(delay)
-            requested = True
-
-        def match_search(store, name, postcode):
-            try:
-                results = fetch(store, name, postcode)
-                if getattr(results, "failed", False) or not isinstance(results, list) or any(
-                        not isinstance(p, dict) or "store_item_id" not in p for p in results):
-                    raise ValueError("Store lookup failed or returned malformed results")
-                failures[store] = 0
-                return results
-            except Exception:
-                failures[store] = failures.get(store, 0) + 1
-                if failures[store] >= 3:
-                    broken.add(store)
-                    log.warning("Circuit breaker: %s stopped after three consecutive failures", store)
-                raise
-
-        matches = auto_match_all(db, search_fn=match_search, before_search=pace_match,
-                                 excluded_stores=broken, max_searches=match_limit)
-        log.info("Missing store matches added: %s", len(matches["matched"]))
-    tripped = sorted(broken - skipped)
-    summary = {"products_checked": checked, "prices_updated": updated, "circuit_breakers": tripped}
-    log.info("Products checked: %s; prices updated: %s; circuit breakers: %s", checked, updated, ", ".join(tripped) or "none")
+        with db:
+            outcomes[refresh_link_price(db, link)] += 1
+    matched = 0
+    if match:
+        matched = len(auto_match_all(db, excluded_stores=skipped, max_searches=match_limit)["matched"])
+    summary = {"links_checked": sum(outcomes.values()), "prices_recorded": outcomes["recorded"],
+               "unchanged": outcomes["unchanged"], "not_listed": outcomes["stale"],
+               "not_in_catalogue": outcomes["missing"], "matches_added": matched}
+    log.info("Links checked: %(links_checked)s; new prices recorded: %(prices_recorded)s; "
+             "unchanged: %(unchanged)s; no longer listed: %(not_listed)s; "
+             "not in the catalogue: %(not_in_catalogue)s; missing store matches added: %(matches_added)s", summary)
     return summary
 
 
@@ -108,17 +62,14 @@ def main():
     database.init_db()
     db = database.connect()
     try:
-        # Coles no longer needs special-casing here -- matching against it
-        # is just a local lookup against the crawled catalogue now (see
-        # scripts/coles_catalogue_crawl.py), same cost as any other store.
-        refresh_prices(db, match_limit=100)
-        # Aldi dated Special Buys are independent of normal catalogue refresh.
-        # A blocked or changed Aldi page must not interrupt other store prices.
+        refresh_prices(db)
+        # Aldi dated Special Buys come from Aldi's site. A blocked or changed
+        # page must not undo the catalogue work above.
         try:
             from scripts.aldi_specials import refresh as refresh_aldi_specials
             log.info("Aldi dated offers refreshed: %s", refresh_aldi_specials(db))
         except Exception:
-            log.warning("Aldi dated offer refresh failed; normal price refresh has completed", exc_info=True)
+            log.warning("Aldi dated offer refresh failed; linked prices and matching have completed", exc_info=True)
     finally:
         db.close()
 

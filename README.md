@@ -115,18 +115,27 @@ separate similar names, such as sausages from sausage rolls or sausage mince.
 Specific wording and remembered choices still take priority, and a missing label
 leaves the existing matching behavior alone.
 
-Matching a product to a store (via the shopping list) is a one-off search.
-After that, `scripts/refresh_prices.py` re-checks every matched item's
-price against the latest saved catalogue using its known retailer ID. It
-records daily observations for linked items only and runs once a night,
-not inside the web process.
+Matching a product to a store (via the shopping list) is a one-off search of
+that store's local catalogue. Prices come from the weekly catalogue crawls, not
+from asking the stores. Once a night `scripts/refresh_prices.py` looks up every
+matched item in its store's catalogue by retailer ID and records a price only
+when it differs from the last one recorded, dated by the crawl that saw it. It
+also matches products to stores they aren't linked to yet and refreshes Aldi's
+dated Special Buys. The app shows each price "as of" the crawl that saw it.
+
+A product missing from two weekly crawls in a row (15 days) is treated as no
+longer sold: it isn't matched, and an existing link shows when it was last seen
+instead of its old price. The specials page uses the same rule.
 
 The weekly catalogue crawlers visit every product page for Coles, Woolworths,
 Aldi and the configured IGA store, appending each observation to that store's
 catalogue history. The product price-history API and graph combine those older
-catalogue observations with daily checks for a linked item, so linking it later
-does not hide the prices recorded before the link existed. Purchase history
-remains a separate series.
+catalogue observations with the prices recorded for a linked item, so linking it
+later does not hide the prices recorded before the link existed. Purchase history
+remains a separate series. Whether a special is really cheaper than usual is
+judged against the weekly catalogue history alone, and only once an item has
+been seen on at least four separate days; before that the graph says there
+isn't enough history yet.
 
 The supplied systemd user timers run full-catalogue passes on Wednesday in
 AWST: Coles 14:00, Woolworths 17:30, Aldi 20:00 and the configured IGA 22:00.
@@ -153,8 +162,8 @@ the nightly linked-price refresh uses these unit files:
     systemctl --user daemon-reload
     systemctl --user enable --now larder-price-refresh.timer
 
-Or a plain cron line does the same thing - see the example and the pacing/
-circuit-breaker notes in the script's own docstring.
+Or a plain cron line does the same thing - see the example in the script's own
+docstring.
 
 ## Updating
 

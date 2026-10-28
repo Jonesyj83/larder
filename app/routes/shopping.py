@@ -24,9 +24,7 @@ def _match_in_background(product_id, product_name, connect=None):
     connection, since the request's is closed by the time this fires."""
     conn = (connect or database.connect)()
     try:
-        # Coles now matches against the locally crawled catalogue (see
-        # scripts/coles_catalogue_crawl.py), so it's just as instant as
-        # the others -- no more sitting out of the live check.
+        # Every store matches against its locally crawled catalogue.
         pricing.auto_match_live(conn, product_id, product_name)
     except Exception:
         log.warning("Background matching failed for product %s", product_id, exc_info=True)
@@ -311,11 +309,10 @@ def add(data: ItemIn, db=Depends(get_db), user=Depends(current_user), list_id: O
             (product_id,)).fetchone()
         if missing:
             product_name = db.execute("SELECT name FROM products WHERE id=?", (product_id,)).fetchone()["name"]
-            # Don't make someone sit there watching a spinner for three live
-            # store checks -- the item's on the list already, prices land a
-            # moment later on their own next reload. Coles still doesn't get
-            # asked live; that's the weekly job's job. A direct call with no
-            # background_tasks (tests, scripts) just skips the live check.
+            # Matching every store's catalogue happens after the response, so
+            # the item shows straight away and its prices appear on the next
+            # reload. A direct call with no background_tasks (tests, scripts)
+            # leaves matching to the nightly job.
             if background_tasks is not None:
                 background_tasks.add_task(_match_in_background, product_id, product_name)
     result = row(db.execute(ITEM_SQL + " WHERE i.id = ?", (item_id,)))

@@ -34,7 +34,7 @@ def is_on_special(price, was_price):
 
 
 class FailedResults(list):
-    """An empty result with a failure marker for the refresh circuit breaker."""
+    """An empty result marked as a failed lookup rather than no matches."""
     failed = True
 
 

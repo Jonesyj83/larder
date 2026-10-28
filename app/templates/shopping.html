@@ -91,7 +91,7 @@
                         <strong x-text="offerPrice(storeLink(i, store.store))"></strong>
                         <del class="muted small" x-show="hasDiscount(storeLink(i, store.store))" x-text="offerPrice(storeLink(i, store.store), true)"></del>
                       </p>
-                      <p class="muted small" x-text="checkedText(storeLink(i, store.store).latest_check?.checked_at)"></p>
+                      <p class="muted small" x-text="asOfText(storeLink(i, store.store))"></p>
                       <p class="muted small" x-show="storeLink(i, store.store).is_substitute">Closest substitute, rather than the same product.</p>
                       <p class="muted small" x-show="storeLink(i, store.store).needs_review">A few products matched. Choose once for this store.</p>
                       <button type="button" class="small" x-show="storeLink(i, store.store).needs_review" :disabled="i.picker.busy" @click="confirmMatch(i, store.store)">Keep this match</button>

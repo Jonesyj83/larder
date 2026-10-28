@@ -3,7 +3,6 @@ import json
 import logging
 import math
 import re
-import time
 import unicodedata
 from statistics import median
 
@@ -228,7 +227,7 @@ def _catalogue_lookup(store, query, limit=None, conn=None, postcode=""):
 
         conn.create_function("matching_pack", 2, matching_pack)
         found = conn.execute(
-            f"WITH candidates AS MATERIALIZED (SELECT c.{id_field} AS item_id, c.name, c.brand, c.size, c.price, "
+            f"WITH candidates AS MATERIALIZED (SELECT c.{id_field} AS item_id, c.name, c.brand, c.size, c.price, c.updated_at, "
             f"c.was_price, c.unit_price, c.unit_measure, {basis_sql} AS price_basis, {classification_sql} AS classification, {label_sql}, matching_coverage(c.name,c.brand) AS coverage, matching_pack(c.name,c.size) AS pack_match, "
             f"bm25({index}) AS retrieval_rank FROM {index} "
             f"JOIN {table} c ON c.rowid={index}.rowid "
@@ -242,7 +241,7 @@ def _catalogue_lookup(store, query, limit=None, conn=None, postcode=""):
             if fragments:
                 index = f"{table}_trigrams"
                 found = conn.execute(
-                    f"SELECT c.{id_field} AS item_id, c.name, c.brand, c.size, c.price, "
+                    f"SELECT c.{id_field} AS item_id, c.name, c.brand, c.size, c.price, c.updated_at, "
                     f"c.was_price, c.unit_price, c.unit_measure, {basis_sql} AS price_basis, {classification_sql} AS classification, {label_sql} FROM {index} "
                     f"JOIN {table} c ON c.rowid={index}.rowid WHERE {index} MATCH ? AND {fresh_catalogue_sql()} "
                     f"ORDER BY bm25({index}), c.rowid LIMIT ?",
@@ -256,7 +255,8 @@ def _catalogue_lookup(store, query, limit=None, conn=None, postcode=""):
              "price_basis": json.loads(r["price_basis"] or "{}"),
              "on_special": stores.is_on_special(r["price"], r["was_price"]),
              "classification": _classification_data(r["classification"]),
-             "ai_base_type": r["ai_base_type"], "ai_food_for_humans": r["ai_food_for_humans"]} for r in found]
+             "ai_base_type": r["ai_base_type"], "ai_food_for_humans": r["ai_food_for_humans"],
+             "observed_at": r["updated_at"]} for r in found]
 
 
 def search(store, query, postcode="", conn=None):
@@ -397,7 +397,9 @@ def link_product(db, product_id, store, item_id, name, matched_by=None, size="",
                       (product_id, store)).fetchone()[0]
 
 
-def record_price(db, link_id, candidate=None):
+def record_price(db, link_id, candidate=None, checked_at=None):
+    """Append one observation. checked_at is when the store showed this price
+    (a catalogue crawl); without it the observation is stamped now."""
     candidate = candidate or {}
     values = []
     for field in ("price", "was_price", "unit_price"):
@@ -420,7 +422,24 @@ def record_price(db, link_id, candidate=None):
     if 'price_basis' in {r[1] for r in db.execute('PRAGMA table_info(store_price_checks)')}:
         columns += ',price_basis'
         values.append(json.dumps(basis))
+    if checked_at:
+        columns += ',checked_at'
+        values.append(checked_at)
     db.execute(f"INSERT INTO store_price_checks({columns}) VALUES({','.join('?' for _ in values)})", values)
+
+
+def _observation(values):
+    """The parts of a price observation that matter, comparable across a
+    catalogue row and a recorded check."""
+    basis = values.get("price_basis") or {}
+    if isinstance(basis, str):
+        try:
+            basis = json.loads(basis or "{}")
+        except ValueError:
+            basis = {}
+    price = values.get("price")
+    return (price, stores.discount_was_price(price, values.get("was_price")),
+            values.get("unit_price"), values.get("unit_measure") or "", json.dumps(basis, sort_keys=True))
 
 
 def catalogue_item(db, store, item_id):
@@ -445,9 +464,42 @@ def link_price(db, link):
         ORDER BY checked_at DESC,id DESC LIMIT 1""", (link["id"],)).fetchone()
     check = dict(check) if check else None
     item = catalogue_item(db, link["store"], link["store_item_id"])
+    # The price is as of the crawl that last showed it when the catalogue
+    # still has the same price (a pick from search is that crawl's price,
+    # whenever it was saved), otherwise as of the recorded observation.
+    as_of = check["checked_at"] if check else None
+    if check and item and item["fresh"] and _observation(item) == _observation(check):
+        as_of = item["updated_at"]
     return {"latest_check": check,
+            "price_as_of": as_of,
             "last_seen_at": item["updated_at"] if item else None,
             "stale": bool(item and not item["fresh"])}
+
+
+def refresh_link_price(db, link):
+    """Bring a link's recorded price up to date with the local catalogue.
+
+    Records an observation only when the catalogue shows something other
+    than the last one recorded, stamped with the crawl that saw it, so the
+    same weekly price isn't copied in every night. Returns what happened:
+    recorded, unchanged, stale or missing."""
+    item = catalogue_item(db, link["store"], link["store_item_id"])
+    if item is None:
+        return "missing"
+    if not item["fresh"]:
+        return "stale"
+    observed = _observation(item)
+    latest = db.execute("""SELECT * FROM store_price_checks WHERE link_id=?
+        ORDER BY checked_at DESC,id DESC LIMIT 1""", (link["id"],)).fetchone()
+    if latest and _observation(dict(latest)) == observed:
+        return "unchanged"
+    # Already recorded for this crawl, behind a newer manual choice.
+    for check in db.execute("SELECT * FROM store_price_checks WHERE link_id=? AND checked_at=?",
+                            (link["id"], item["updated_at"])):
+        if _observation(dict(check)) == observed:
+            return "unchanged"
+    record_price(db, link["id"], item, checked_at=item["updated_at"])
+    return "recorded"
 
 
 
@@ -1145,7 +1197,7 @@ def auto_match(db, product_id, name, before_search=None, search_fn=None, exclude
             link_id = link_product(db, product_id, setting["store"], str(candidate["store_item_id"]), candidate["name"], size=candidate.get("size"),
                                    needs_review=candidate.get("_ambiguous", False),
                                    is_substitute=substitute_pick(name, setting["store"], candidate, known_brands))
-            record_price(db, link_id, candidate)
+            record_price(db, link_id, candidate, checked_at=candidate.get("observed_at"))
         matched.append({"product_id": product_id, "name": name, "store": setting["store"]})
 
     while pending:
@@ -1169,9 +1221,10 @@ def auto_match(db, product_id, name, before_search=None, search_fn=None, exclude
 
 
 def auto_match_live(db, product_id, name, excluded_stores=()):
-    """Search each store with the original request, preserving household history.
-    New items use the local connection; existing items can fetch concurrently.
-    Paced nightly/weekly jobs continue to use auto_match directly."""
+    """Search each store's local catalogue with the original request,
+    preserving household history. New items use the caller's connection;
+    items with history search the stores side by side, each on its own
+    connection. Nothing here goes over the network."""
     if _new_match(db, product_id):
         return auto_match(db, product_id, name, excluded_stores=excluded_stores)
 
@@ -1204,7 +1257,7 @@ def auto_match_live(db, product_id, name, excluded_stores=()):
                     link_id = link_product(db, product_id, store, str(candidate["store_item_id"]), candidate["name"], size=candidate.get("size"),
                                            needs_review=candidate.get("_ambiguous", False),
                                            is_substitute=substitute_pick(name, store, candidate, catalogue_brands(db)))
-                    record_price(db, link_id, candidate)
+                    record_price(db, link_id, candidate, checked_at=candidate.get("observed_at"))
                 matched.append({"product_id": product_id, "name": name, "store": store})
             except Exception:
                 db.rollback()
@@ -1213,19 +1266,18 @@ def auto_match_live(db, product_id, name, excluded_stores=()):
 
 
 def auto_match_all(db, *, search_fn=None, before_search=None, excluded_stores=(), max_searches=None):
-    requested = False
+    """Try every enabled store a product isn't linked to yet. Searches are
+    local catalogue lookups, so there is no pacing; max_searches only bounds
+    the work done in one call."""
     searches = 0
 
     def pace():
-        nonlocal requested, searches
+        nonlocal searches
         if max_searches is not None and searches >= max_searches:
             return False
         searches += 1
         if before_search:
             return before_search()
-        if requested:
-            time.sleep(1.5)
-        requested = True
 
     result = {"matched": [], "unmatched": []}
     products = db.execute("""SELECT id,name FROM products p WHERE EXISTS (

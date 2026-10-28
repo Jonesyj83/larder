@@ -345,10 +345,13 @@ function storePricing(page) {
       this.$nextTick(() => this.$refs.historyClose.focus());
     },
     closeHistory() { this.historyItem = null; this.historyTrigger?.focus(); },
-    checkedText(at) {
-      if (!at) return 'Not checked yet';
-      const days = daysUntil(at.slice(0, 10));
-      return 'Checked ' + (days === 0 ? 'today' : days === -1 ? 'yesterday' : days < 0 ? -days + ' days ago' : formatDate(at.slice(0, 10)));
+    // Prices come from the weekly catalogue crawl, so give the date the store
+    // showed the price rather than when it was last copied.
+    asOfText(link) {
+      if (!link) return '';
+      if (link.stale) return 'No longer in the store\'s catalogue; last seen ' + formatDate(link.last_seen_at.slice(0, 10));
+      if (!link.price_as_of || link.latest_check?.price == null) return 'No price yet';
+      return 'Price as of ' + formatDate(link.price_as_of.slice(0, 10));
     },
     storeName(store) { return {woolworths: 'Woolworths', coles: 'Coles', aldi: 'Aldi', iga: 'IGA'}[store] || store; },
     get enabledStores() { return this.stores.filter(s => s.enabled); },
