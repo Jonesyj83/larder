@@ -270,9 +270,19 @@ def edit_recipe(recipe_id: int, data: RecipeIn, db=Depends(get_db), user=Depends
 
 @router.delete("/{recipe_id}")
 def delete_recipe(recipe_id: int, db=Depends(get_db), user=Depends(current_user)):
-    db.execute("DELETE FROM recipes WHERE id = ?", (recipe_id,))
+    """Meals planned with the recipe stay in the plan as plain named meals,
+    rather than going with it, so past weeks keep what was eaten."""
+    begin(db)
+    recipe = row(db.execute("SELECT name FROM recipes WHERE id = ?", (recipe_id,)))
+    detached = 0
+    if recipe:
+        detached = db.execute("SELECT COUNT(*) FROM meal_plan WHERE recipe_id = ?", (recipe_id,)).fetchone()[0]
+        if detached:
+            db.execute("""UPDATE meal_plan SET recipe_id = NULL, simple_meal = 0,
+                          note = COALESCE(NULLIF(note, ''), ?) WHERE recipe_id = ?""", (recipe["name"], recipe_id))
+        db.execute("DELETE FROM recipes WHERE id = ?", (recipe_id,))
     db.commit()
-    return {"ok": True}
+    return {"ok": True, "detached_meals": detached}
 
 
 class RatingIn(BaseModel):

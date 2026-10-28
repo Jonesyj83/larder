@@ -453,7 +453,11 @@ function recipesPage() {
     },
     async remove() {
       if (!confirm('Delete ' + this.current.name + '?')) return;
-      try { await api('/api/recipes/' + this.current.id, { method: 'DELETE' }); this.close(); } catch (e) { oops(e); }
+      try {
+        const r = await api('/api/recipes/' + this.current.id, { method: 'DELETE' });
+        this.close();
+        if (r.detached_meals) toast(r.detached_meals + (r.detached_meals === 1 ? ' planned meal keeps its name' : ' planned meals keep their names') + ' without the recipe');
+      } catch (e) { oops(e); }
     },
     async rate(n) {
       try {
