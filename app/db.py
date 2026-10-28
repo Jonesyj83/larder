@@ -74,7 +74,7 @@ CREATE TABLE IF NOT EXISTS products (
     purchase_factor REAL NOT NULL DEFAULT 1,
     shelf_life_kind TEXT NOT NULL DEFAULT 'best_by',
     default_days INTEGER,
-    min_stock REAL NOT NULL DEFAULT 0,
+    min_stock REAL NOT NULL DEFAULT 0, -- no longer used, kept so old and new databases match
     picture TEXT,
     notes TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL DEFAULT (datetime('now'))

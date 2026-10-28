@@ -120,8 +120,7 @@ async def check():
         assert (await admin.get('/api/stock')).json() == []
         for bad in ({'name': '   ', 'unit_id': units['g']}, {'name': 'X', 'unit_id': 9999},
                     {'name': 'X', 'unit_id': units['g'], 'default_days': 10 ** 12},
-                    {'name': 'X', 'unit_id': units['g'], 'purchase_factor': 0},
-                    {'name': 'X', 'unit_id': units['g'], 'min_stock': -1}):
+                    {'name': 'X', 'unit_id': units['g'], 'purchase_factor': 0}):
             r = await admin.post('/api/products', json=bad)
             assert r.status_code in (400, 422), (bad, r.text)
         assert (await admin.post('/api/locations', json={'name': 'Shed', 'sort': 10 ** 30})).status_code == 422

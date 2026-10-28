@@ -333,25 +333,6 @@ def history(product_id: int, db=Depends(get_db), user=Depends(current_user)):
     return order_history.recent(db, product_id)
 
 
-@router.post("/add-missing")
-def add_missing(db=Depends(get_db), user=Depends(current_user), list_id: Optional[int] = None):
-    """Put everything that's below its minimum stock on the list."""
-    begin(db)
-    list_id = resolve_list(db, list_id)
-    missing = rows(db.execute("""
-        SELECT p.id, p.unit_id, p.min_stock - COALESCE((SELECT SUM(amount) FROM stock s WHERE s.product_id = p.id), 0) AS need
-        FROM products p WHERE p.min_stock > 0"""))
-    added = 0
-    for m in missing:
-        if m["need"] > 0:
-            on_list = db.execute("SELECT 1 FROM shopping_list WHERE product_id = ? AND done = 0 AND list_id = ?", (m["id"],list_id)).fetchone()
-            if not on_list:
-                add_item(db, m["id"], m["need"], m["unit_id"], user_id=user["id"], source="low_stock", source_label="Low stock", list_id=list_id)
-                added += 1
-    db.commit()
-    return {"added": added}
-
-
 @router.put("/{item_id}")
 def edit(item_id: int, data: ItemEdit, db=Depends(get_db), user=Depends(current_user), list_id: Optional[int] = None):
     begin(db)

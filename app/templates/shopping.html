@@ -3,7 +3,6 @@
 <div class="shopping-page" x-data="shoppingPage()">
   <div class="page-head">
     <h1>Order list</h1>
-    <button class="btn-ghost" @click="addMissing()">Add what's running low</button>
   </div>
 
   <p class="muted small" x-show="quantityHint" x-cloak>
@@ -46,7 +45,7 @@
     <div class="state-block" x-show="!items.length">
       <div class="state-icon">🧺</div>
       <h3>This list is empty</h3>
-      <p>Add something above, or use "Add what's running low" to fill it from items you're short on.</p>
+      <p>Add something above to start the list.</p>
     </div>
     <template x-for="i in items" :key="i.id">
       <div class="shop-row" :class="i.done ? 'is-done' : ''">
@@ -385,13 +384,6 @@ function shoppingPage() {
     },
     async clearDone() {
       try { await api(this.scoped('/done'), { method: 'DELETE' }); this.load(); } catch (e) { oops(e); }
-    },
-    async addMissing() {
-      try {
-        const r = await api(this.scoped('/add-missing'), { method: 'POST' });
-        toast(r.added ? 'Added ' + r.added : 'Nothing new to add');
-        this.load();
-      } catch (e) { oops(e); }
     },
   });
 }

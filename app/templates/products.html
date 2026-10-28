@@ -66,7 +66,7 @@
               <input :aria-label="'1 ' + unitName(form.purchase_unit_id) + ' = how many ' + unitName(form.unit_id) + '?'" type="number" step="any" min="0" x-model.number="form.purchase_factor">
             </div>
           </div>
-          <div class="grid3">
+          <div class="grid2">
             <div>
               <label class="field">Date type<select x-model="form.shelf_life_kind">
                 <option value="best_by">Best by</option>
@@ -75,9 +75,6 @@
             </div>
             <div>
               <label class="field">Usually keeps (days)<input type="number" min="0" x-model="form.default_days" placeholder="blank = no date"></label>
-            </div>
-            <div>
-              <label class="field">Keep at least<input type="number" step="any" min="0" x-model.number="form.min_stock"></label>
             </div>
           </div>
           <label class="field">Barcodes (one per line)<textarea x-model="form.barcodes" class="short-textarea"></textarea></label>
@@ -158,7 +155,7 @@ function productsPage() {
       if (!p) {
         const piece = this.units.find(u => u.name == 'piece') || this.units[0] || {};
         this.form = { id: null, name: '', location_id: '', unit_id: piece.id, purchase_unit_id: '',
-                      purchase_factor: 1, shelf_life_kind: 'best_by', default_days: '', min_stock: 0,
+                      purchase_factor: 1, shelf_life_kind: 'best_by', default_days: '',
                       notes: '', barcodes: '', picture_url: '' };
         return;
       }
@@ -181,7 +178,7 @@ function productsPage() {
         purchase_factor: (f.purchase_unit_id && f.purchase_unit_id != f.unit_id) ? Number(f.purchase_factor || 1) : 1,
         shelf_life_kind: f.shelf_life_kind,
         default_days: f.default_days === '' ? null : Number(f.default_days),
-        min_stock: Number(f.min_stock || 0), notes: f.notes || '',
+        notes: f.notes || '',
         barcodes: (f.barcodes || '').split('\n').map(s => s.trim()).filter(Boolean),
         picture_url: f.picture_url || null,
       };

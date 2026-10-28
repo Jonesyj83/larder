@@ -13,7 +13,7 @@ class ShoppingLists(MemoryDB):
         default = shop.lists(self.db, USER)[0]['id']
         work = shop.create_list(shop.ListIn(name='Work'), self.db, USER)['id']
         self.assertEqual(shop.rename_list(work, shop.ListIn(name='Picnic'), self.db, USER)['name'], 'Picnic')
-        pid = product(self.db, 'Bread', 'piece', min_stock=3)
+        pid = product(self.db, 'Bread', 'piece')
         a = shop.add(shop.ItemIn(product_id=pid), self.db, USER)
         b = shop.add(shop.ItemIn(product_id=pid, amount=2), self.db, USER, list_id=work)
         self.assertNotEqual(a['id'], b['id'])
@@ -36,9 +36,9 @@ class ShoppingLists(MemoryDB):
         shop.clear_done(self.db, USER)
         self.assertEqual(len(shop.list_items(self.db, USER, list_id=work)), 1)
         shop.clear_done(self.db, USER, list_id=work)
-        shop.add_missing(self.db, USER, list_id=work)
+        shop.add(shop.ItemIn(product_id=pid, amount=3), self.db, USER, list_id=work)
         self.assertEqual(len(shop.list_items(self.db, USER, list_id=work)), 1)
-        other = shop.create_list(shop.ListIn(name='Other'), self.db, USER)['id']
+        other =shop.create_list(shop.ListIn(name='Other'), self.db, USER)['id']
         ids = [i['id'] for i in shop.list_items(self.db, USER, list_id=work)]
         shop.delete_list(work, self.db, USER)
         self.assertTrue(set(ids).issubset({i['id'] for i in shop.list_items(self.db, USER, list_id=other)}))

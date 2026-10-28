@@ -23,7 +23,6 @@ class ProductIn(BaseModel):
     purchase_factor: float = Field(default=1, gt=0, le=MAX_AMOUNT, allow_inf_nan=False)
     shelf_life_kind: Literal["best_by", "use_by"] = "best_by"
     default_days: Optional[int] = Field(default=None, ge=0, le=36500)
-    min_stock: float = Field(default=0, ge=0, le=MAX_AMOUNT, allow_inf_nan=False)
     notes: str = ""
     barcodes: list[str] = []
     picture_url: Optional[str] = None  # fetched and saved locally on create
@@ -110,10 +109,10 @@ def add_product(data: ProductIn, db=Depends(get_db)):
     try:
         cur = db.execute("""
             INSERT INTO products (name, location_id, unit_id, purchase_unit_id, purchase_factor,
-                                  shelf_life_kind, default_days, min_stock, notes, picture)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                                  shelf_life_kind, default_days, notes, picture)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (data.name.strip(), data.location_id, data.unit_id, data.purchase_unit_id, data.purchase_factor,
-             data.shelf_life_kind, data.default_days, data.min_stock, data.notes, picture))
+             data.shelf_life_kind, data.default_days, data.notes, picture))
         # the same code twice in the list would otherwise clash with itself
         for code in dict.fromkeys(c.strip() for c in data.barcodes):
             _add_barcode(db, cur.lastrowid, code)
@@ -148,10 +147,10 @@ def edit_product(product_id: int, data: ProductIn, db=Depends(get_db)):
     try:
         db.execute("""
             UPDATE products SET name = ?, location_id = ?, unit_id = ?, purchase_unit_id = ?, purchase_factor = ?,
-                   shelf_life_kind = ?, default_days = ?, min_stock = ?, notes = ?
+                   shelf_life_kind = ?, default_days = ?, notes = ?
             WHERE id = ?""",
             (data.name.strip(), data.location_id, data.unit_id, data.purchase_unit_id, data.purchase_factor,
-             data.shelf_life_kind, data.default_days, data.min_stock, data.notes, product_id))
+             data.shelf_life_kind, data.default_days, data.notes, product_id))
     except sqlite3.IntegrityError:
         db.rollback()
         raise HTTPException(400, "Unknown unit or location")

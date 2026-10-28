@@ -61,7 +61,7 @@ class EntryEdit(DatedInput):
 def overview(location_id: Optional[int] = None, db=Depends(get_db), user=Depends(current_user)):
     """One row per product that has something in stock."""
     sql = """
-        SELECT p.id AS product_id, GROUP_CONCAT(DISTINCT COALESCE(s.display_name, p.name)) AS name, p.name AS product_name, p.picture, p.shelf_life_kind, p.min_stock,
+        SELECT p.id AS product_id, GROUP_CONCAT(DISTINCT COALESCE(s.display_name, p.name)) AS name, p.name AS product_name, p.picture, p.shelf_life_kind,
                u.name AS unit, u.name_plural AS unit_plural, p.unit_id,
                SUM(s.amount) AS amount, MIN(s.expires_on) AS next_expiry,
                GROUP_CONCAT(DISTINCT l.name) AS locations
@@ -88,17 +88,6 @@ def expiring(days: int = 3, db=Depends(get_db), user=Depends(current_user)):
         LEFT JOIN locations l ON l.id = s.location_id
         WHERE s.expires_on IS NOT NULL AND s.expires_on <= ?
         ORDER BY s.expires_on""", (cutoff,)))
-
-
-@router.get("/missing")
-def below_minimum(db=Depends(get_db), user=Depends(current_user)):
-    return rows(db.execute("""
-        SELECT p.id AS product_id, p.name, p.min_stock, u.name AS unit,
-               COALESCE((SELECT SUM(amount) FROM stock s WHERE s.product_id = p.id), 0) AS amount
-        FROM products p JOIN units u ON u.id = p.unit_id
-        WHERE p.min_stock > 0 AND
-              COALESCE((SELECT SUM(amount) FROM stock s WHERE s.product_id = p.id), 0) < p.min_stock
-        ORDER BY p.name"""))
 
 
 @router.get("/log")

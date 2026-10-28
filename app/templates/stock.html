@@ -7,19 +7,11 @@
     <button class="primary" @click="adding = true">Add stock</button>
   </div>
 
-  <div class="row toolbar" x-show="soonCount || overdueCount || missing.length" x-cloak>
+  <div class="row toolbar" x-show="soonCount || overdueCount" x-cloak>
     <span class="grow small">
-      <span class="warn" x-show="soonCount" x-text="soonCount + ' going off soon'"></span><span x-show="soonCount && (overdueCount || missing.length)">, </span><span class="bad" x-show="overdueCount" x-text="overdueCount + ' past date'"></span><span x-show="overdueCount && missing.length">, </span><span class="warn" x-show="missing.length" x-text="missing.length + ' running low'"></span>
+      <span class="warn" x-show="soonCount" x-text="soonCount + ' going off soon'"></span><span x-show="soonCount && overdueCount">, </span><span class="bad" x-show="overdueCount" x-text="overdueCount + ' past date'"></span>
     </span>
     <a class="small" href="{{ base_path }}/expiring" x-show="soonCount || overdueCount">See the use by list</a>
-  </div>
-
-  <div class="card" x-show="missing.length" x-cloak>
-    <div class="row">
-      <b class="grow">Running low</b>
-      <button class="small" @click="addMissing()">Put on shopping list</button>
-    </div>
-    <div class="small muted" x-text="missing.map(m => m.name + ' (' + qty(m.amount, m.unit) + ' / ' + qty(m.min_stock, m.unit) + ')').join(', ')"></div>
   </div>
 
   <div class="card" x-show="batches.length" x-cloak>
@@ -194,7 +186,7 @@
 function stockPage() {
   return storePricing({
     drawHistory, stores: [],
-    items: [], missing: [], history: [], locations: [], entries: [], batches: [],
+    items: [], history: [], locations: [], entries: [], batches: [],
     q: '', loc: '', open: null, loaded: false, adding: false, pq: '', found: [],
     prices: !!preferences().show_prices,
     init() {
@@ -209,8 +201,8 @@ function stockPage() {
     async load() {
       try {
         const loc = this.loc ? '?location_id=' + this.loc : '';
-        [this.items, this.missing, this.history, this.locations, this.batches] = await Promise.all([
-          api('/api/stock' + loc), api('/api/stock/missing'),
+        [this.items, this.history, this.locations, this.batches] = await Promise.all([
+          api('/api/stock' + loc),
           api('/api/stock/log?limit=15'), api('/api/locations'), api('/api/cooked-batches')]);
         this.items = this.items.map(s => ({...s, label: s.product_name || s.name, links: [], pricingLoaded: false,
           pricingRequested: false, pricingError: '', historyChart: null, picker: null}));
@@ -252,12 +244,6 @@ function stockPage() {
       try {
         await api('/api/shopping', { method: 'POST', body: { product_id: s.product_id, amount, unit_id: s.unit_id } });
         toast(s.name + ' added to the shopping list');
-      } catch (e) { oops(e); }
-    },
-    async addMissing() {
-      try {
-        const r = await api('/api/shopping/add-missing', { method: 'POST' });
-        toast(r.added ? 'Added ' + r.added + ' to the list' : 'Already on the list');
       } catch (e) { oops(e); }
     },
     async searchProducts() {

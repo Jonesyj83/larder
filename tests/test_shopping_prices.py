@@ -329,7 +329,6 @@ const toast = () => {};
 const api = async (path, options) => {
   calls.push([path, options]);
   if (path === '/api/shopping/lists?kind=plain') return [{id:1, name:'Shopping', item_count:0}, {id:2, name:'Work', item_count:0}];
-  if (path.startsWith('/api/shopping/add-missing')) return {added:1};
   return [];
 };
 (async () => {
