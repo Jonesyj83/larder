@@ -8,6 +8,7 @@ import tempfile
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
+from unittest.mock import patch
 
 from app import db as database, pricing
 from scripts import catalogue_crawl
@@ -40,6 +41,9 @@ class CrawlDatabase(unittest.TestCase):
         conn = sqlite3.connect(self.path)
         conn.executescript(database.SCHEMA)
         conn.close()
+        patcher = patch.object(database, 'DATA_DIR', Path(folder))
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def connect(self):
         conn = sqlite3.connect(self.path)
@@ -47,9 +51,9 @@ class CrawlDatabase(unittest.TestCase):
         return conn
 
     def run_main(self, fetch, categories=('drinks',), store='coles', page_size=2, **kwargs):
-        def crawl(db):
+        def crawl(db, **options):
             return coles_crawl(db, categories=list(categories), fetch=fetch, delay=0, page_size=page_size,
-                               sleep=lambda _: None, log=lambda *_: None, max_retries=1)
+                               sleep=lambda _: None, log=lambda *_: None, max_retries=1, **options)
         with contextlib.redirect_stdout(io.StringIO()) as out:
             status = catalogue_crawl.main(store, crawl, connect=self.connect, **kwargs)
         return status, out.getvalue()
@@ -78,7 +82,6 @@ class ExitStatus(CrawlDatabase):
         self.assertIn('finished a full pass', out)
 
     def test_every_store_script_returns_the_status(self):
-        from unittest.mock import patch
         from scripts import (aldi_catalogue_crawl, coles_catalogue_crawl, iga_catalogue_crawl,
                              woolworths_catalogue_crawl)
         for module, store in ((coles_catalogue_crawl, 'coles'), (woolworths_catalogue_crawl, 'woolworths'),
@@ -86,6 +89,10 @@ class ExitStatus(CrawlDatabase):
             with patch.object(module, 'run_main', return_value=1) as run:
                 self.assertEqual(module.main(), 1, store)
             self.assertEqual(run.call_args.args[:2], (store, module.crawl))
+            with patch.object(module, 'run_main', return_value=0) as run, \
+                    patch.object(module.sys, 'argv', ['script', '--resume-only']):
+                module.main()
+            self.assertEqual(run.call_args.kwargs['argv'], ['--resume-only'], store)
 
 
 class EmptyAndShortPages(CrawlDatabase):
@@ -330,7 +337,6 @@ class FailureAlerts(unittest.TestCase):
         self.assertEqual(service['Type'], 'oneshot')
 
     def test_a_failure_is_appended_to_the_log(self):
-        from unittest.mock import patch
         from scripts import failure_alert
         root = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, root)
@@ -351,9 +357,107 @@ class FailureAlerts(unittest.TestCase):
             self.assertEqual(failure_alert.main([], {}), 2)
 
 
+class ResumeOnly(CrawlDatabase):
+    def progress_rows(self):
+        with contextlib.closing(self.connect()) as db:
+            return [tuple(r) for r in db.execute(
+                "SELECT category, next_page, done, products, last_products FROM coles_crawl_progress ORDER BY category")]
+
+    def save(self, *rows):
+        with contextlib.closing(self.connect()) as db:
+            db.executemany("INSERT INTO coles_crawl_progress(category,next_page,done,products,last_products) "
+                           "VALUES(?,?,?,?,?)", rows)
+            db.execute("INSERT INTO crawl_passes(store, started_at, products) VALUES('coles', datetime('now'), 0)")
+            db.commit()
+
+    def runs(self):
+        with contextlib.closing(self.connect()) as db:
+            return db.execute("SELECT COUNT(*) FROM crawl_runs").fetchone()[0]
+
+    def test_a_finished_pass_is_left_alone(self):
+        # done=1 on every category: the last pass got all the way through.
+        self.save(('drinks', 3, 1, 20, 20), ('pantry', 2, 1, 5, 5))
+        before = self.progress_rows()
+        calls = []
+
+        def fetch(category, page):
+            calls.append((category, page))
+            return [product(1)], 1
+        status, out = self.run_main(fetch, categories=('drinks', 'pantry'), argv=['--resume-only'])
+        self.assertEqual(status, 0)
+        self.assertIn('nothing to resume', out)
+        self.assertEqual(calls, [])
+        self.assertEqual(self.progress_rows(), before)
+        self.assertEqual(self.runs(), 0)
+
+    def test_nothing_saved_is_nothing_to_resume(self):
+        calls = []
+        status, _ = self.run_main(lambda c, p: calls.append(p) or ([product(1)], 1), argv=['--resume-only'])
+        self.assertEqual((status, calls, self.progress_rows()), (0, [], []))
+
+    def test_an_unfinished_pass_carries_on_from_the_saved_page(self):
+        # done=0 on drinks: a block stopped it at page 3.
+        self.save(('drinks', 3, 0, 20, 30), ('pantry', 2, 1, 5, 5))
+        calls = []
+
+        def fetch(category, page):
+            calls.append((category, page))
+            return [product(page * 100 + i) for i in range(10 if page == 3 else 4)], 34
+        status, out = self.run_main(fetch, categories=('drinks', 'pantry'), page_size=10, argv=['--resume-only'])
+        self.assertEqual(status, 0)
+        self.assertEqual(calls, [('drinks', 3), ('drinks', 4)])
+        self.assertEqual(self.progress_rows(), [('drinks', 5, 1, 34, 34), ('pantry', 2, 1, 5, 5)])
+        self.assertEqual(self.runs(), 1)
+
+    def test_a_category_the_store_dropped_does_not_restart_the_pass(self):
+        # Left unfinished by a pass that listed it; the store no longer does.
+        self.save(('drinks', 2, 1, 20, 20), ('old-aisle', 2, 0, 10, 10))
+        calls = []
+        status, out = self.run_main(lambda c, p: calls.append(p) or ([product(1)], 1), argv=['--resume-only'])
+        self.assertEqual((status, calls), (0, []))
+        self.assertIn('nothing to resume', out)
+        self.assertEqual(self.progress_rows(), [('drinks', 2, 1, 20, 20), ('old-aisle', 2, 0, 10, 10)])
+        self.assertEqual(self.runs(), 0)
+        # The weekly run's next pass forgets it, so it stops looking unfinished.
+        self.run_main(lambda c, p: ([product(1)], 1))
+        self.assertEqual([row[0] for row in self.progress_rows()], ['drinks'])
+
+    def test_without_the_flag_a_finished_pass_starts_again(self):
+        self.save(('drinks', 3, 1, 20, 20))
+        calls = []
+        self.run_main(lambda c, p: calls.append(p) or ([product(1)], 1))
+        self.assertEqual(calls, [1])
+
+    def test_a_resume_leaves_a_crawl_already_running_to_it(self):
+        import fcntl
+        import os
+        self.save(('drinks', 3, 0, 20, 30))
+        held = os.open(database.DATA_DIR / 'coles-catalogue.lock', os.O_WRONLY | os.O_CREAT, 0o600)
+        self.addCleanup(os.close, held)
+        fcntl.flock(held, fcntl.LOCK_EX)
+        calls = []
+        status, out = self.run_main(lambda c, p: calls.append(p) or ([product(1)], 1), argv=['--resume-only'])
+        self.assertEqual((status, calls), (0, []))
+        self.assertIn('already running', out)
+        fcntl.flock(held, fcntl.LOCK_UN)
+        self.assertEqual(self.run_main(lambda c, p: calls.append(p) or ([product(1)], 1), argv=['--resume-only'])[0], 0)
+        self.assertEqual(calls, [3])
+
+
+class ResumeUnits(unittest.TestCase):
+    def test_each_store_has_a_daily_catch_up_with_the_flag(self):
+        for store in ('coles', 'woolworths', 'aldi', 'iga'):
+            service = unit(f'larder-{store}-catalogue-resume.service')
+            weekly = unit(f'larder-{store}-catalogue.service')
+            self.assertEqual(service['Service']['ExecStart'], weekly['Service']['ExecStart'] + ' --resume-only')
+            self.assertEqual(service['Service']['StandardOutput'], weekly['Service']['StandardOutput'])
+            self.assertEqual(service['Unit']['OnFailure'], 'larder-failure@%n.service')
+            timer = unit(f'larder-{store}-catalogue-resume.timer')['Timer']
+            self.assertTrue(timer['OnCalendar'].startswith('Mon,Tue,Thu..Sun '), store)
+
+
 class ProgressCountsMigration(unittest.TestCase):
     def test_an_existing_database_learns_each_category_count(self):
-        from unittest.mock import patch
         root = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, root)
         old = sqlite3.connect(root / 'larder.db')

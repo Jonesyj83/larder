@@ -1,0 +1,15 @@
+# Adjust WorkingDirectory below if this isn't cloned to this exact path.
+# Carries on a weekly pass that a block or failure left unfinished; does
+# nothing when the last pass finished.
+[Unit]
+Description=Larder daily IGA catalogue crawl catch-up
+OnFailure=larder-failure@%n.service
+After=larder-iga-catalogue.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/home/jonesy/larder
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/home/jonesy/larder/.venv/bin/python scripts/iga_catalogue_crawl.py --resume-only
+StandardOutput=append:/home/jonesy/larder/data/iga-catalogue.log
+StandardError=append:/home/jonesy/larder/data/iga-catalogue.log

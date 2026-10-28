@@ -155,6 +155,17 @@ Install all four services and timers with:
 The service templates assume the checkout is `/home/jonesy/larder`; adjust
 `WorkingDirectory`, `ExecStart` and log paths if yours differs.
 
+A crawl that gets blocked saves its place and exits with a failure. So a block
+on Wednesday doesn't cost the whole week, each store also has a daily catch-up
+(every day but Wednesday, same time as its weekly run) that runs the crawl with
+`--resume-only`: it carries on an unfinished pass from the saved page and does
+nothing at all when the last pass finished. Only one crawl per store runs at a
+time; a catch-up that finds one going leaves it be. Install them with:
+
+    cp scripts/larder-{coles,woolworths,aldi,iga}-catalogue-resume.{service,timer} ~/.config/systemd/user/
+    systemctl --user daemon-reload
+    systemctl --user enable --now larder-coles-catalogue-resume.timer larder-woolworths-catalogue-resume.timer larder-aldi-catalogue-resume.timer larder-iga-catalogue-resume.timer
+
 If you're running this as a systemd user service alongside `larder.service`,
 the nightly linked-price refresh uses these unit files:
 

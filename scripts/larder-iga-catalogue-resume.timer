@@ -1,0 +1,11 @@
+[Unit]
+Description=Catch up an unfinished Larder IGA catalogue crawl daily
+
+[Timer]
+# Every day but Wednesday, when the weekly run picks up where it left off itself.
+OnCalendar=Mon,Tue,Thu..Sun *-*-* 22:00:00 Australia/Perth
+RandomizedDelaySec=20m
+Persistent=true
+
+[Install]
+WantedBy=timers.target

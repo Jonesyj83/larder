@@ -1,0 +1,15 @@
+# Adjust WorkingDirectory below if this isn't cloned to this exact path.
+# Carries on a weekly pass that a block or failure left unfinished; does
+# nothing when the last pass finished.
+[Unit]
+Description=Larder daily Coles catalogue crawl catch-up
+OnFailure=larder-failure@%n.service
+After=larder-coles-catalogue.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/home/jonesy/larder
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/home/jonesy/larder/.venv/bin/python scripts/coles_catalogue_crawl.py --resume-only
+StandardOutput=append:/home/jonesy/larder/data/coles-catalogue.log
+StandardError=append:/home/jonesy/larder/data/coles-catalogue.log

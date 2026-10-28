@@ -27,7 +27,7 @@ from scripts.catalogue_crawl import crawl as _crawl, main as run_main
 PAGE_SIZE = 9999
 
 
-def crawl(db, categories=None, delay=1.0, fetch=None, sleep=None, log=print, max_retries=2):
+def crawl(db, categories=None, delay=1.0, fetch=None, sleep=None, log=print, max_retries=2, resume_only=False):
     session = None
     if categories is None or fetch is None:
         session = stores.client()
@@ -38,14 +38,15 @@ def crawl(db, categories=None, delay=1.0, fetch=None, sleep=None, log=print, max
             fetch = lambda category, page: stores.browse_aldi_category(category, session=session)
         return _crawl(db, catalogue_table="aldi_catalogue", history_table="aldi_catalogue_history",
                       progress_table="aldi_crawl_progress", id_field="item_id", categories=categories,
-                      fetch=fetch, delay=delay, page_size=PAGE_SIZE, sleep=sleep, log=log, max_retries=max_retries, classification=True)
+                      fetch=fetch, delay=delay, page_size=PAGE_SIZE, sleep=sleep, log=log, max_retries=max_retries, classification=True,
+                      resume_only=resume_only)
     finally:
         if session is not None:
             session.close()
 
 
 def main():
-    return run_main("aldi", crawl)
+    return run_main("aldi", crawl, argv=sys.argv[1:])
 
 
 if __name__ == "__main__":

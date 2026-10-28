@@ -22,7 +22,7 @@ from app.pricing import stores
 from scripts.catalogue_crawl import crawl as _crawl, main as run_main
 
 
-def crawl(db, categories=None, delay=12.0, page_size=48, fetch=None, sleep=None, log=print, max_retries=2):
+def crawl(db, categories=None, delay=12.0, page_size=48, fetch=None, sleep=None, log=print, max_retries=2, resume_only=False):
     categories = categories if categories is not None else stores.CATALOGUE_CATEGORIES
     # One cookied session for the whole run -- a fresh client with no
     # cookies on every request looks like a brand-new visitor every time,
@@ -35,14 +35,15 @@ def crawl(db, categories=None, delay=12.0, page_size=48, fetch=None, sleep=None,
     try:
         return _crawl(db, catalogue_table="coles_catalogue", history_table="coles_catalogue_history",
                       progress_table="coles_crawl_progress", id_field="coles_id", categories=categories,
-                      classification=True, fetch=fetch, delay=delay, page_size=page_size, sleep=sleep, log=log, max_retries=max_retries)
+                      classification=True, fetch=fetch, delay=delay, page_size=page_size, sleep=sleep, log=log, max_retries=max_retries,
+                      resume_only=resume_only)
     finally:
         if session is not None:
             session.close()
 
 
 def main():
-    return run_main("coles", crawl)
+    return run_main("coles", crawl, argv=sys.argv[1:])
 
 
 if __name__ == "__main__":

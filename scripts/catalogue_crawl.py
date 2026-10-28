@@ -3,7 +3,10 @@ Aldi and IGA crawlers. Each store's own script just supplies its category list,
 its own fetch function, and which tables/id column to write into -- the
 resume-on-failure, backoff and append-only history bits are identical
 across the stores so they live here once."""
+import argparse
+import fcntl
 import json
+import os
 import sqlite3
 import sys
 import time
@@ -19,7 +22,8 @@ COLLAPSE_RATIO = 0.7
 
 
 def crawl(db, *, catalogue_table, history_table, progress_table, id_field,
-          categories, fetch, delay=12.0, page_size=48, sleep=None, log=print, max_retries=2, classification=False):
+          categories, fetch, delay=12.0, page_size=48, sleep=None, log=print, max_retries=2, classification=False,
+          resume_only=False):
     sleep = sleep or time.sleep
     store = catalogue_table.removesuffix("_catalogue")
     extra_column = ", classification" if classification else ""
@@ -31,14 +35,24 @@ def crawl(db, *, catalogue_table, history_table, progress_table, id_field,
             f"SELECT category, next_page, done, products, last_products FROM {progress_table}").fetchall()}
 
     progress = saved_progress()
+    states = [progress.get(category) for category in categories]
+    if resume_only and not any(state and not state["done"] for state in states):
+        # Nothing part way through: the last pass finished, or none has begun.
+        # Starting a new pass is the weekly run's job, so leave everything be.
+        log("nothing to resume -- the last pass finished")
+        return {"categories": len(categories), "products": 0, "blocked": False, "suspect": [],
+                "complete": False, "idle": True}
     # A complete pass is the starting point for the next scheduled crawl.
     # Any unfinished category means this is a resume, so preserve all saved
     # category/page positions in that case.
-    states = [progress.get(category) for category in categories]
     new_pass = not any(states)
     if (states and any(state and state["done"] for state in states)
             and all(state is None or state["done"] for state in states)):
         db.execute(f"UPDATE {progress_table} SET next_page=1, done=0, products=0 WHERE category IN ({','.join('?' for _ in categories)})",
+                   tuple(categories))
+        # A category the store no longer lists would otherwise sit unfinished
+        # for good, and look like work for a resume run every day.
+        db.execute(f"DELETE FROM {progress_table} WHERE category NOT IN ({','.join('?' for _ in categories)})",
                    tuple(categories))
         progress = saved_progress()
         new_pass = True
@@ -176,24 +190,59 @@ def _finish_pass(db, store, log):
     return {"pass_products": count, "previous_pass_products": previous, "collapsed": collapsed}
 
 
-def main(store, crawl, connect=None):
+def main(store, crawl, connect=None, argv=()):
     """Run one store's crawl from its script. Returns the exit status: 0 for
     a finished pass, 1 when a block stopped it short, a category came back
     empty unexpectedly, or the pass saw far fewer products than the last one,
-    so systemd records that run as failed instead of looking like a good one."""
+    so systemd records that run as failed instead of looking like a good one.
+
+    With --resume-only it only carries on a pass that a block or failure left
+    unfinished, and does nothing (successfully) when the last pass finished,
+    so it can run daily without ever crawling a finished pass again."""
+    parser = argparse.ArgumentParser(description=f"Crawl the whole {STORE_NAMES[store]} catalogue.")
+    parser.add_argument("--resume-only", action="store_true",
+                        help="only carry on an unfinished pass; do nothing if the last one finished")
+    resume_only = parser.parse_args(argv).resume_only
     from app import db as database
     if connect is None:
         database.init_db()
         connect = database.connect
+    database.DATA_DIR.mkdir(parents=True, exist_ok=True)
+    # One crawl per store at a time. A resume run that finds the weekly one
+    # going leaves it to it; the weekly run waits for a resume to finish.
+    lock = os.open(database.DATA_DIR / f"{store}-catalogue.lock", os.O_WRONLY | os.O_CREAT, 0o600)
+    try:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | (fcntl.LOCK_NB if resume_only else 0))
+        except BlockingIOError:
+            print(f"{STORE_NAMES[store]} catalogue crawl is already running, leaving it to finish")
+            return 0
+        return _run(store, crawl, connect, resume_only)
+    finally:
+        os.close(lock)
+
+
+def _run(store, crawl, connect, resume_only):
     db = connect()
     try:
+        if resume_only and not db.execute(
+                f"SELECT 1 FROM {store}_crawl_progress WHERE done=0 LIMIT 1").fetchone():
+            print(f"{STORE_NAMES[store]} catalogue crawl: nothing to resume, the last pass finished")
+            return 0
         run_id = db.execute("INSERT INTO crawl_runs(store) VALUES(?)", (store,)).lastrowid
         db.commit()
         try:
-            result = crawl(db)
+            result = crawl(db, resume_only=True) if resume_only else crawl(db)
         except BaseException as exc:
             _record_failure(db, run_id, f"{type(exc).__name__}: {exc}")
             raise
+        if result.get("idle"):
+            # Only the categories left over from a pass the store no longer
+            # lists were unfinished; nothing was crawled, so it isn't a run.
+            db.execute("DELETE FROM crawl_runs WHERE id=?", (run_id,))
+            db.commit()
+            print(f"{STORE_NAMES[store]} catalogue crawl: nothing to resume, the last pass finished")
+            return 0
         good = succeeded(result)
         db.execute("""UPDATE crawl_runs SET finished_at=datetime('now'), products_seen=?, blocked=?,
                 completed_pass=?, collapsed=?, error=? WHERE id=?""",
