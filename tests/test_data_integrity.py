@@ -665,5 +665,38 @@ class StoreMatchProduct(OverHttp):
         self.assertEqual(self.query('SELECT product_id FROM shopping_list'), [(pid,)])
 
 
+class PictureUpload(OverHttp):
+    from app.routes.products import router as products_router
+    routers = (products_router,)
+    PNG = b'\x89PNG\r\n\x1a\n' + b'\x00' * 32
+
+    async def asyncSetUp(self):
+        from app import pictures
+        await super().asyncSetUp()
+        self.uploads = patch.object(pictures, 'UPLOAD_DIR', database.UPLOAD_DIR)
+        self.uploads.start()
+        self.addCleanup(self.uploads.stop)
+
+    def test_handler_runs_in_the_thread_pool(self):
+        import inspect
+        from app.routes.products import upload_picture
+        self.assertFalse(inspect.iscoroutinefunction(upload_picture))
+
+    async def test_upload_and_size_limit(self):
+        from app.pictures import MAX_SIZE
+        db = database.connect()
+        pid = db.execute("INSERT INTO products(name,unit_id) VALUES('Jam',(SELECT id FROM units WHERE name='tin'))").lastrowid
+        db.commit()
+        db.close()
+        r = await self.client.post(f'/api/products/{pid}/picture', files={'file': ('jam.png', self.PNG, 'image/png')})
+        self.assertEqual(r.status_code, 200, r.text)
+        saved = r.json()['picture']
+        self.assertTrue((database.UPLOAD_DIR / saved).exists())
+        r = await self.client.post(f'/api/products/{pid}/picture',
+                                   files={'file': ('big.png', self.PNG + b'\x00' * MAX_SIZE, 'image/png')})
+        self.assertEqual(r.status_code, 400, r.text)
+        self.assertEqual(self.query('SELECT picture FROM products WHERE id=?', (pid,)), [(saved,)])
+
+
 if __name__ == '__main__':
     unittest.main()

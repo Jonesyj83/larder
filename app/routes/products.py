@@ -209,10 +209,12 @@ def _set_picture(db, product_id, name):
 
 
 @router.post("/products/{product_id}/picture")
-async def upload_picture(product_id: int, file: UploadFile = File(...), db=Depends(get_db)):
+def upload_picture(product_id: int, file: UploadFile = File(...), db=Depends(get_db)):
+    # a plain def runs in the thread pool, so the database and file work
+    # here doesn't hold up every other request
     load_product(db, product_id)
     # read one byte past the limit rather than the whole upload, however big it is
-    data = await file.read(MAX_SIZE + 1)
+    data = file.file.read(MAX_SIZE + 1)
     try:
         name = save_picture(data, file.content_type)
     except ValueError as e:
