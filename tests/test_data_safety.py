@@ -1,5 +1,5 @@
-"""What ends up on disk: leftover credentials and file permissions.
-Scratch directories only."""
+"""What ends up on disk: leftover credentials, unused tables and file
+permissions. Scratch directories only."""
 import os
 import sqlite3
 import stat
@@ -58,6 +58,64 @@ class SuggestionTables(unittest.TestCase):
                 names = {r[0] for r in db.execute("SELECT name FROM sqlite_master")}
                 db.close()
             self.assertFalse({n for n in names if 'suggestion' in n})
+
+
+def old_install(root, extra):
+    old = sqlite3.connect(root / 'larder.db')
+    old.executescript(database.SCHEMA + """
+        INSERT INTO users(id,username,password_hash) VALUES(1,'old','unused');
+        INSERT INTO units(id,name) VALUES(1,'g');
+        INSERT INTO products(id,name,unit_id) VALUES(1,'Rice',1);
+    """ + extra)
+    old.commit()
+    old.close()
+
+
+class NutritionTables(unittest.TestCase):
+    def test_old_install_loses_both_tables_but_keeps_its_recipes(self):
+        from app.ingredients import IngredientIn, save_ingredients
+        from app.routes.recipes import check
+        with tempfile.TemporaryDirectory(prefix='larder-nutrition-') as d:
+            root = Path(d)
+            old_install(root, """
+                CREATE TABLE nutrient_foods (fdc_id INTEGER PRIMARY KEY, description TEXT NOT NULL,
+                    source TEXT NOT NULL, nutrients TEXT NOT NULL CHECK(json_valid(nutrients)));
+                CREATE TABLE product_nutrition (
+                    product_id INTEGER PRIMARY KEY REFERENCES products(id) ON DELETE CASCADE,
+                    basis_amount REAL NOT NULL CHECK(basis_amount > 0), basis_unit TEXT NOT NULL,
+                    source TEXT NOT NULL, updated_at TEXT, nutrients TEXT NOT NULL CHECK(json_valid(nutrients)));
+                ALTER TABLE recipes ADD COLUMN nutrition_note TEXT NOT NULL DEFAULT '';
+                ALTER TABLE recipes ADD COLUMN nutrition TEXT CHECK (nutrition IS NULL OR json_valid(nutrition));
+                ALTER TABLE recipe_ingredients ADD COLUMN nutrition_amount REAL;
+                ALTER TABLE recipe_ingredients ADD COLUMN nutrition_unit_id INTEGER REFERENCES units(id);
+                ALTER TABLE recipe_ingredients ADD COLUMN nutrition_amount_unknown INTEGER NOT NULL DEFAULT 0;
+                INSERT INTO nutrient_foods VALUES(1,'Rice, raw','USDA SR Legacy','{}');
+                INSERT INTO product_nutrition(product_id,basis_amount,basis_unit,source,nutrients)
+                    VALUES(1,100,'g','label','{}');
+                INSERT INTO recipes(id,name,servings,nutrition_note) VALUES(1,'Fried rice',2,'Typed by hand');
+                INSERT INTO recipe_ingredients(recipe_id,product_id,amount,unit_id) VALUES(1,1,200,1);
+            """)
+            with patch.multiple(database, DATA_DIR=root, DB_PATH=root / 'larder.db', UPLOAD_DIR=root / 'uploads'):
+                database.init_db()
+                database.init_db()
+                db = database.connect()
+                tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+                self.assertNotIn('nutrient_foods', tables)
+                self.assertNotIn('product_nutrition', tables)
+                self.assertEqual(db.execute("SELECT COUNT(*) FROM schema_migrations WHERE name='drop_nutrition_tables_v1'").fetchone()[0], 1)
+                self.assertEqual(db.execute('SELECT nutrition_note FROM recipes').fetchone()[0], 'Typed by hand')
+                # the old columns still take a save and stay out of what a recipe reads back
+                save_ingredients(db, 1, [IngredientIn(product_id=1, amount=300, unit_id=1)])
+                recipe = check(db, 1)
+                self.assertFalse({k for k in recipe if 'nutrition' in k})
+                self.assertFalse({k for k in recipe['ingredients'][0] if 'nutrition' in k})
+                self.assertEqual(recipe['ingredients'][0]['amount'], 300)
+                self.assertEqual(db.execute('PRAGMA integrity_check').fetchone()[0], 'ok')
+                self.assertEqual(db.execute('PRAGMA foreign_key_check').fetchall(), [])
+                db.close()
+
+    def test_new_install_never_creates_them(self):
+        self.assertNotIn('nutri', database.SCHEMA)
 
 
 class FileModes(unittest.TestCase):

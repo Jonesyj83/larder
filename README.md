@@ -242,8 +242,7 @@ instead. You can also pick zxing yourself for QR codes and Data Matrix.
   (left blank when the price isn't known); the checkbox just ticks it off.
 - **Recipes** - ingredients and amounts. Each recipe shows what you have and what's
   short, scaled to however many servings you want. "Put missing on shopping list" does
-  what it says, and "Cooked it" takes the ingredients out of stock. Optional nutrition
-  values can be shown per serving, with batch totals and a note for estimates.
+  what it says, and "Cooked it" takes the ingredients out of stock.
 - **Meal plan** - a week at a time, breakfast / lunch / dinner / snack / dessert. Everyone
   has a portion size (small, regular, large) in Settings. Pick who's eating and the
   servings get worked out from that (small = half, large = one and a half). "What we need"

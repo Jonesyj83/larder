@@ -18,9 +18,6 @@ class IngredientIn(BaseModel):
     name: str = Field(default='', max_length=200)
     amount: float = Field(gt=0, le=MAX_AMOUNT, allow_inf_nan=False)
     unit_id: Optional[int] = Field(default=None, gt=0)
-    nutrition_amount: Optional[float] = Field(default=None, ge=0, le=MAX_AMOUNT, allow_inf_nan=False)
-    nutrition_unit_id: Optional[int] = Field(default=None, gt=0)
-    nutrition_amount_unknown: bool = False
     note: str = ''
 
 
@@ -66,8 +63,6 @@ def resolve_ingredients(db, ingredients):
     for i in ingredients:
         if i.unit_id is not None and not db.execute('SELECT id FROM units WHERE id=?', (i.unit_id,)).fetchone():
             raise HTTPException(400, 'Ingredient unit not found')
-        if i.nutrition_unit_id is not None and not db.execute('SELECT id FROM units WHERE id=?', (i.nutrition_unit_id,)).fetchone():
-            raise HTTPException(400, 'Nutrition unit not found')
         pid = i.product_id
         if pid:
             if not db.execute('SELECT id FROM products WHERE id=?', (pid,)).fetchone():
@@ -87,12 +82,12 @@ def resolve_ingredients(db, ingredients):
                     raise HTTPException(409, f'{name} is already in the catalogue. Choose the existing product explicitly.')
                 pid = db.execute('INSERT INTO products(name,unit_id) VALUES(?,?)', (name,i.unit_id)).lastrowid
                 created[key] = (pid, i.unit_id)
-        resolved.append((pid, i.amount, i.unit_id, i.note, i.nutrition_amount, i.nutrition_unit_id, i.nutrition_amount_unknown))
+        resolved.append((pid, i.amount, i.unit_id, i.note))
     return resolved
 
 
 def save_ingredients(db, recipe_id, ingredients):
     resolved = resolve_ingredients(db, ingredients)
     db.execute('DELETE FROM recipe_ingredients WHERE recipe_id=?', (recipe_id,))
-    db.executemany('INSERT INTO recipe_ingredients(recipe_id,product_id,amount,unit_id,note,nutrition_amount,nutrition_unit_id,nutrition_amount_unknown) VALUES(?,?,?,?,?,?,?,?)',
+    db.executemany('INSERT INTO recipe_ingredients(recipe_id,product_id,amount,unit_id,note) VALUES(?,?,?,?,?)',
                    [(recipe_id, *i) for i in resolved])

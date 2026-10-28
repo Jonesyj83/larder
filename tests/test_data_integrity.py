@@ -200,8 +200,6 @@ class CountUnits(unittest.TestCase):
             INSERT INTO products(id,name,unit_id) VALUES(1,'Apples',13),(2,'Bananas',1),(3,'Flour',3);
             INSERT INTO products(id,name,unit_id,purchase_unit_id,purchase_factor) VALUES(4,'Eggs',13,2,12),
                 (5,'Lemons',1,13,1);
-            INSERT INTO product_nutrition(product_id,basis_amount,basis_unit,source,nutrients)
-                VALUES(1,1,'each','label','{}');
             INSERT INTO recipes(id,name,servings) VALUES(1,'Fruit salad',2);
             INSERT INTO recipe_ingredients(recipe_id,product_id,amount,unit_id) VALUES
                 (1,1,2,1),(1,2,3,13),(1,3,200,3),(1,4,1,13);
@@ -231,7 +229,6 @@ class CountUnits(unittest.TestCase):
                          [(1, 1), (3, 3)])
         self.assertEqual(sorted(tuple(r) for r in db.execute('SELECT product_id, unit_id FROM order_history')),
                          [(1, 1), (3, 4)])
-        self.assertEqual(db.execute('SELECT basis_unit FROM product_nutrition').fetchone()[0], 'piece')
         self.assertIn((2, 1, 6), {tuple(r) for r in db.execute('SELECT from_unit_id, to_unit_id, factor FROM unit_conversions')})
         self.assertEqual(db.execute('SELECT COUNT(*) FROM products').fetchone()[0], 5)
 

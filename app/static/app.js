@@ -217,11 +217,6 @@ function selectIngredient(i, products) {
 function ingredientBody(i) {
   const body = {product_id: i.product_id ? Number(i.product_id) : null,
     amount: Number(i.amount), unit_id: i.unit_id ? Number(i.unit_id) : null};
-  if ((i.nutrition_amount !== '' && i.nutrition_amount != null) || i.nutrition_unit_id || i.nutrition_amount_unknown) {
-    body.nutrition_amount = i.nutrition_amount === '' || i.nutrition_amount == null ? null : Number(i.nutrition_amount);
-    body.nutrition_unit_id = i.nutrition_unit_id ? Number(i.nutrition_unit_id) : null;
-    body.nutrition_amount_unknown = !!i.nutrition_amount_unknown;
-  }
   if (!i.product_id) body.name = (i.name || '').trim();
   if (i.note) body.note = i.note;
   return body;
