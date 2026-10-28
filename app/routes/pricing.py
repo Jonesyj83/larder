@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field
 from ..auth import current_user
 from ..db import get_db, row, rows
 from .. import pricing
-from ..pricing.stores import STORES
+from ..pricing.stores import STORES, is_on_special
 from ..stock import purchase_history
 
 log = logging.getLogger(__name__)
@@ -142,11 +142,11 @@ def product_history(product_id: int, db=Depends(get_db)):
                 f"FROM {table} WHERE {id_column}=? ORDER BY checked_at,id",
                 (link["store_item_id"],)))
             for observation in catalogue_rows:
-                observation.update(source="catalogue", on_special=bool(
-                    observation["was_price"] is not None and observation["price"] is not None
-                    and observation["was_price"] > observation["price"]), fake_special=False)
+                observation.update(source="catalogue", on_special=is_on_special(
+                    observation["price"], observation["was_price"]), fake_special=False)
             for check in checks:
                 check["source"] = "daily_check"
+                check["on_special"] = is_on_special(check["price"], check["was_price"])
             observations.extend(catalogue_rows)
         observations.sort(key=lambda item: (item["checked_at"], item["id"], item.get("source", "daily_check")))
         prices = [item["price"] for item in observations if item["price"] is not None]

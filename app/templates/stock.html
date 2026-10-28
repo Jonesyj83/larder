@@ -90,7 +90,7 @@
                           <p class="muted small" x-show="storeLink(s, store.store).size" x-text="offerSize(storeLink(s, store.store))"></p>
                           <p>
                             <strong x-text="offerPrice(storeLink(s, store.store))"></strong>
-                            <del class="muted small" x-show="storeLink(s, store.store).latest_check?.on_special && storeLink(s, store.store).latest_check?.was_price != null" x-text="offerPrice(storeLink(s, store.store), true)"></del>
+                            <del class="muted small" x-show="hasDiscount(storeLink(s, store.store))" x-text="offerPrice(storeLink(s, store.store), true)"></del>
                           </p>
                           <p class="muted small" x-text="checkedText(storeLink(s, store.store).latest_check?.checked_at)"></p>
                           <button type="button" class="small" @click="s.picker.mode = 'search'">Change match</button>

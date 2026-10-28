@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field
 
 from ..auth import current_user
 from ..db import begin, get_db, row, rows
+from ..pricing.stores import discount_was_price
 from .shopping import add_item, record_source, resolve_list, _match_in_background
 
 router = APIRouter(prefix='/api/specials', tags=['specials'], dependencies=[Depends(current_user)])
@@ -345,17 +346,19 @@ def add_special(data: AddSpecial, db=Depends(get_db), user=Depends(current_user)
                                            (already['id'], data.offer_id, data.store)))
         else:
             already_source = None
+        was_price = discount_was_price(offer['price'], offer.get('was_price'))
+        observed = (offer['price'], was_price, offer.get('unit_price'), offer.get('unit_measure') or '', int(was_price is not None))
         if link_id and not already_source:
             db.execute("""INSERT INTO store_price_checks(link_id,price,was_price,unit_price,unit_measure,on_special)
-                VALUES(?,?,?,?,?,1)""", (link_id,offer['price'],offer.get('was_price'),offer.get('unit_price'),offer.get('unit_measure') or ''))
+                VALUES(?,?,?,?,?,?)""", (link_id, *observed))
         elif link_id and already_source:
             check = row(db.execute("SELECT id FROM store_price_checks WHERE link_id=? ORDER BY checked_at DESC,id DESC LIMIT 1", (link_id,)))
             if check:
-                db.execute("UPDATE store_price_checks SET price=?,was_price=?,unit_price=?,unit_measure=?,on_special=1 WHERE id=?",
-                    (offer['price'],offer.get('was_price'),offer.get('unit_price'),offer.get('unit_measure') or '',check['id']))
+                db.execute("UPDATE store_price_checks SET price=?,was_price=?,unit_price=?,unit_measure=?,on_special=? WHERE id=?",
+                    (*observed, check['id']))
             else:
                 db.execute("""INSERT INTO store_price_checks(link_id,price,was_price,unit_price,unit_measure,on_special)
-                    VALUES(?,?,?,?,?,1)""", (link_id,offer['price'],offer.get('was_price'),offer.get('unit_price'),offer.get('unit_measure') or ''))
+                    VALUES(?,?,?,?,?,?)""", (link_id, *observed))
         if already:
             outcome, item_id = 'already_on_order', already['id']
             product_unit = row(db.execute('SELECT COALESCE(p.purchase_unit_id,p.unit_id) AS unit_id FROM products p WHERE p.id=?', (product_id,)))

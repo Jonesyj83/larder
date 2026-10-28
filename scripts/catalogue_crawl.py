@@ -6,6 +6,8 @@ across the stores so they live here once."""
 import json
 import time
 
+from app.pricing.stores import discount_was_price
+
 
 def crawl(db, *, catalogue_table, history_table, progress_table, id_field,
           categories, fetch, delay=12.0, page_size=48, sleep=None, log=print, max_retries=2, classification=False):
@@ -66,6 +68,9 @@ def crawl(db, *, catalogue_table, history_table, progress_table, id_field,
                     if catalogue_table == 'aldi_catalogue':
                         from app.pricing.stores import aldi_classification
                         p = dict(p, classification=aldi_classification(category))
+                    # Whatever a store's adapter sends, only a real discount
+                    # is kept as a was price in the snapshot or the history.
+                    p = dict(p, was_price=discount_was_price(p["price"], p["was_price"]))
                     db.execute(f"""INSERT INTO {catalogue_table}
                             ({id_field}, name, brand, size, price, was_price, unit_price, unit_measure, price_basis, category{extra_column}, updated_at)
                         VALUES (?,?,?,?,?,?,?,?,?,?{extra_value},datetime('now'))

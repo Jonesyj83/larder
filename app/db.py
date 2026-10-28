@@ -562,6 +562,31 @@ def drop_suggestion_tables(conn):
     conn.execute("INSERT INTO schema_migrations(name) VALUES('drop_suggestion_tables_v1')")
 
 
+def repair_was_prices(conn):
+    """Woolworths stored its shelf price as the was price on every product, so
+    everything looked discounted. Clear any was price that isn't above the
+    price, and the special flag on price checks without a real saving. One
+    UPDATE per table keeps it quick on a large history."""
+    if conn.execute("SELECT 1 FROM schema_migrations WHERE name='real_was_price_v1'").fetchone():
+        return
+    for store in DEFAULT_STORES:
+        for table in (f"{store}_catalogue", f"{store}_catalogue_history"):
+            # The search index only holds name and brand, so this change can
+            # skip the per-row reindex trigger. It is put back unchanged in
+            # the same transaction.
+            trigger = conn.execute("SELECT name,sql FROM sqlite_master WHERE type='trigger' AND name=?",
+                                   (f"{table}_search_update",)).fetchone()
+            if trigger:
+                conn.execute(f"DROP TRIGGER {trigger[0]}")
+            conn.execute(f"UPDATE {table} SET was_price=NULL "
+                         "WHERE was_price IS NOT NULL AND (price IS NULL OR was_price<=price)")
+            if trigger:
+                conn.execute(trigger[1])
+    conn.execute("""UPDATE store_price_checks SET on_special=0
+        WHERE on_special!=0 AND (was_price IS NULL OR price IS NULL OR was_price<=price)""")
+    conn.execute("INSERT INTO schema_migrations(name) VALUES('real_was_price_v1')")
+
+
 def _make_private(path, mode):
     # only our own files; anything else (a shared data dir, root-owned
     # files) is left to whoever set it up that way
@@ -591,6 +616,7 @@ def init_db():
     # try to add the same column or seed the same rows
     conn.executescript("BEGIN IMMEDIATE;\n" + SCHEMA)
     drop_suggestion_tables(conn)
+    repair_was_prices(conn)
     # Retain the selling unit separately from comparative unit prices.
     for table in ('store_price_checks', 'coles_catalogue', 'coles_catalogue_history',
                   'woolworths_catalogue', 'woolworths_catalogue_history',

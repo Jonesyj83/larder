@@ -13,6 +13,26 @@ HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/
 STORES = ("woolworths", "coles", "aldi", "iga")
 
 
+def discount_was_price(price, was_price):
+    """A was price only counts when it is above the current price.
+
+    Woolworths sends WasPrice on every product and repeats the shelf price
+    there when nothing is discounted, so a was price at or below the price
+    (or with no price to compare) is treated as no was price at all."""
+    if price is None or was_price is None or isinstance(price, bool) or isinstance(was_price, bool):
+        return None
+    try:
+        if float(was_price) > float(price):
+            return was_price
+    except (TypeError, ValueError):
+        pass
+    return None
+
+
+def is_on_special(price, was_price):
+    return discount_was_price(price, was_price) is not None
+
+
 class FailedResults(list):
     """An empty result with a failure marker for the refresh circuit breaker."""
     failed = True
@@ -237,9 +257,11 @@ def search_woolworths(query: str, limit: int = 12):
         raise ValueError("Missing Woolworths Products")
     flat = [p for block in data.get("Products") or [] for p in (block.get("Products") or [block])]
     return [{"store_item_id": str(p["Stockcode"]), "name": p["Name"], "brand": p.get("Brand", ""),
-             "size": p.get("PackageSize", ""), "price": p.get("Price"), "was_price": p.get("WasPrice"),
+             "size": p.get("PackageSize", ""), "price": p.get("Price"),
+             "was_price": discount_was_price(p.get("Price"), p.get("WasPrice")),
              "unit_price": p.get("CupPrice"), "unit_measure": p.get("CupMeasure") or "",
-             "on_special": bool(p.get("IsOnSpecial")), "price_basis": _weight_basis("woolworths", p)} for p in flat if p.get("Stockcode")]
+             "on_special": is_on_special(p.get("Price"), p.get("WasPrice")),
+             "price_basis": _weight_basis("woolworths", p)} for p in flat if p.get("Stockcode")]
 
 
 # The department-level category ids Woolworths' own category tree lists
@@ -288,7 +310,8 @@ def browse_woolworths_category(category_id: str, page: int = 1, page_size: int =
             if not p.get("Stockcode"):
                 continue
             out.append({"stockcode": p["Stockcode"], "name": p["Name"], "brand": p.get("Brand") or "",
-                        "size": p.get("PackageSize") or "", "price": p.get("Price"), "was_price": p.get("WasPrice"),
+                        "size": p.get("PackageSize") or "", "price": p.get("Price"),
+                        "was_price": discount_was_price(p.get("Price"), p.get("WasPrice")),
                         "unit_price": p.get("CupPrice"), "unit_measure": p.get("CupMeasure") or "",
                         "price_basis": _weight_basis("woolworths", p), "classification": _classification("woolworths", p)})
     return out, data.get("TotalRecordCount") or 0
@@ -316,10 +339,11 @@ def search_coles(query: str, limit: int = 12):
         pricing = p.get("pricing") or {}
         unit = pricing.get("unit") or {}
         out.append({"store_item_id": str(p["id"]), "name": p["name"], "brand": p.get("brand", ""),
-                    "size": p.get("size", ""), "price": pricing.get("now"), "was_price": pricing.get("was") or None,
+                    "size": p.get("size", ""), "price": pricing.get("now"),
+                    "was_price": discount_was_price(pricing.get("now"), pricing.get("was")),
                     "price_basis": _weight_basis("coles", p), "unit_price": unit.get("price"),
                     "unit_measure": f"{unit.get('ofMeasureQuantity') or ''}{unit.get('ofMeasureType') or ''}",
-                    "on_special": bool(pricing.get("onlineSpecial"))})
+                    "on_special": is_on_special(pricing.get("now"), pricing.get("was"))})
     return out
 
 
@@ -335,10 +359,11 @@ def _coles_products_from_next_data(raw_json, limit):
         pricing = p.get("pricing") or {}
         unit = pricing.get("unit") or {}
         out.append({"store_item_id": str(p["id"]), "name": p["name"], "brand": p.get("brand", ""),
-                    "size": p.get("size", ""), "price": pricing.get("now"), "was_price": pricing.get("was") or None,
+                    "size": p.get("size", ""), "price": pricing.get("now"),
+                    "was_price": discount_was_price(pricing.get("now"), pricing.get("was")),
                     "price_basis": _weight_basis("coles", p), "unit_price": unit.get("price"),
                     "unit_measure": f"{unit.get('ofMeasureQuantity') or ''}{unit.get('ofMeasureType') or ''}",
-                    "on_special": bool(pricing.get("onlineSpecial"))})
+                    "on_special": is_on_special(pricing.get("now"), pricing.get("was"))})
     return out
 
 
@@ -380,7 +405,8 @@ def browse_coles_category(category: str, page: int = 1, session=None):
         pricing = p.get("pricing") or {}
         unit = pricing.get("unit") or {}
         out.append({"coles_id": p["id"], "name": p["name"], "brand": p.get("brand", ""),
-                    "size": p.get("size", ""), "price": pricing.get("now"), "was_price": pricing.get("was") or None,
+                    "size": p.get("size", ""), "price": pricing.get("now"),
+                    "was_price": discount_was_price(pricing.get("now"), pricing.get("was")),
                     "price_basis": _weight_basis("coles", p), "unit_price": unit.get("price"),
                     "unit_measure": f"{unit.get('ofMeasureQuantity') or ''}{unit.get('ofMeasureType') or ''}",
                     "classification": _classification("coles", p)})
@@ -549,9 +575,10 @@ def search_aldi(query: str, limit: int = 12):
                     item_id = str(p.get("sku") or p.get("productId") or p.get("code"))
                     out[item_id] = {"store_item_id": item_id, "name": name, "brand": p.get("brandName") or "",
                                     "size": p.get("sellingSize") or "", "price": price, "price_basis": _weight_basis("aldi", p),
-                                    "was_price": p.get("wasPrice"), "unit_price": price if re.search(r"\bper\s+kg\b", name, re.I) else None,
+                                    "was_price": discount_was_price(price, p.get("wasPrice")),
+                                    "unit_price": price if re.search(r"\bper\s+kg\b", name, re.I) else None,
                                     "unit_measure": "kg" if re.search(r"\bper\s+kg\b", name, re.I) else "",
-                                    "on_special": bool(p.get("wasPrice")), "_score": score}
+                                    "on_special": is_on_special(price, p.get("wasPrice")), "_score": score}
             return sorted(out.values(), key=lambda item: item["_score"], reverse=True)[:max(1, min(limit, 36))]
     except Exception:
         log.warning("Aldi lookup failed", exc_info=True)
@@ -586,7 +613,8 @@ def browse_aldi_category(path: str, session=None):
         if isinstance(price, int) and not isinstance(price, bool):
             price = price / 100
         out[item_id] = {"item_id": item_id, "name": name, "brand": p.get("brandName") or "",
-                        "size": p.get("sellingSize") or "", "price": price, "price_basis": _weight_basis("aldi", p), "was_price": p.get("wasPrice"),
+                        "size": p.get("sellingSize") or "", "price": price, "price_basis": _weight_basis("aldi", p),
+                        "was_price": discount_was_price(price, p.get("wasPrice")),
                         "unit_price": price if re.search(r"\bper\s+kg\b", name, re.I) else None,
                         "unit_measure": "kg" if re.search(r"\bper\s+kg\b", name, re.I) else ""}
     products = list(out.values())
@@ -656,7 +684,8 @@ def browse_iga_category(store_id, category, page=1, page_size=36, session=None):
         if not item_id or not p.get("name"):
             raise ValueError("Missing IGA product identity")
         results.append({"item_id": item_id, "name": p["name"], "brand": p.get("brand") or "", "size": size,
-                        "price": p.get("priceNumeric"), "was_price": p.get("wasPriceNumeric"),
+                        "price": p.get("priceNumeric"),
+                        "was_price": discount_was_price(p.get("priceNumeric"), p.get("wasPriceNumeric")),
                         "unit_price": p.get("wholePrice"),
                         "unit_measure": (p.get("unitOfPrice") or {}).get("abbreviation", ""),
                         "price_basis": _weight_basis("iga", p), "classification": _classification("iga", p)})

@@ -89,7 +89,7 @@
                       <p class="muted small" x-show="storeLink(i, store.store).size" x-text="offerSize(storeLink(i, store.store))"></p>
                       <p>
                         <strong x-text="offerPrice(storeLink(i, store.store))"></strong>
-                        <del class="muted small" x-show="storeLink(i, store.store).latest_check?.on_special && storeLink(i, store.store).latest_check?.was_price != null" x-text="offerPrice(storeLink(i, store.store), true)"></del>
+                        <del class="muted small" x-show="hasDiscount(storeLink(i, store.store))" x-text="offerPrice(storeLink(i, store.store), true)"></del>
                       </p>
                       <p class="muted small" x-text="checkedText(storeLink(i, store.store).latest_check?.checked_at)"></p>
                       <p class="muted small" x-show="storeLink(i, store.store).is_substitute">Closest substitute, rather than the same product.</p>

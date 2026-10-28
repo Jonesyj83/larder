@@ -240,8 +240,10 @@ def _catalogue_lookup(store, query, limit=None, conn=None, postcode=""):
         if owns_conn:
             conn.close()
     return [{"store_item_id": str(r["item_id"]), "name": r["name"], "brand": r["brand"], "size": r["size"],
-             "price": r["price"], "was_price": r["was_price"], "unit_price": r["unit_price"],
-             "unit_measure": r["unit_measure"], "price_basis": json.loads(r["price_basis"] or "{}"), "on_special": bool(r["was_price"]),
+             "price": r["price"], "was_price": stores.discount_was_price(r["price"], r["was_price"]),
+             "unit_price": r["unit_price"], "unit_measure": r["unit_measure"],
+             "price_basis": json.loads(r["price_basis"] or "{}"),
+             "on_special": stores.is_on_special(r["price"], r["was_price"]),
              "classification": _classification_data(r["classification"]),
              "ai_base_type": r["ai_base_type"], "ai_food_for_humans": r["ai_food_for_humans"]} for r in found]
 
@@ -392,11 +394,15 @@ def record_price(db, link_id, candidate=None):
             if not math.isfinite(value) or value < 0:
                 raise ValueError("Invalid store price")
         values.append(value)
+    price, was_price, unit_price = values
+    # The special flag follows the prices, never the caller's own claim.
+    was_price = stores.discount_was_price(price, was_price)
     basis = candidate.get('price_basis') or {}
     if isinstance(basis, str):
         basis = json.loads(basis)
     columns = 'link_id,price,was_price,unit_price,unit_measure,on_special'
-    values = [link_id, *values, candidate.get('unit_measure') or '', int(bool(candidate.get('on_special')))]
+    values = [link_id, price, was_price, unit_price, candidate.get('unit_measure') or '',
+              int(was_price is not None)]
     # Read-only snapshot reproductions can still use the pre-upgrade schema.
     if 'price_basis' in {r[1] for r in db.execute('PRAGMA table_info(store_price_checks)')}:
         columns += ',price_basis'

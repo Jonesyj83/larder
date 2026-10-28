@@ -350,6 +350,11 @@ function storePricing(page) {
     get enabledStores() { return this.stores.filter(s => s.enabled); },
     priceLinks(i) { return (i.links || []).filter(link => this.enabledStores.some(s => s.store === link.store)); },
     priceText(price) { return price == null ? 'price not checked yet' : '$' + Number(price).toFixed(2); },
+    // A was price only means a saving when it is above the current price.
+    hasDiscount(link) {
+      const check = link?.latest_check;
+      return check?.was_price != null && check?.price != null && Number(check.was_price) > Number(check.price);
+    },
     money(n) { return '$' + (Number(n) || 0).toFixed(2); },
     productTitle(name) {
       // These repeated terms occur intentionally in the catalogue.
