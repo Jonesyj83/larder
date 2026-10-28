@@ -160,13 +160,6 @@ def fresh_catalogue_sql(alias="c"):
     return f"{column} >= datetime('now','-{CATALOGUE_STALE_DAYS} days')"
 
 
-def _fetch(store, query, postcode, conn=None):
-    if store in _CATALOGUE_TABLES:
-        return _catalogue_lookup(store, query, conn=conn, postcode=postcode)
-    function = getattr(stores, "search_" + store)
-    return function(query, postcode=postcode) if store == "iga" else function(query)
-
-
 def _catalogue_lookup(store, query, limit=None, conn=None, postcode=""):
     """Match against each store's locally crawled range.
 
@@ -263,7 +256,7 @@ def _catalogue_lookup(store, query, limit=None, conn=None, postcode=""):
 def search(store, query, postcode="", conn=None):
     query = QUERY_CORRECTIONS.get(query.casefold().strip(), query)
     equivalent = _aldi_equivalent(query) if store == "aldi" else None
-    results = _fetch(store, query, postcode, conn=conn)
+    results = _catalogue_lookup(store, query, conn=conn, postcode=postcode)
     if not equivalent:
         return results
     alias, fallback_query, brand = equivalent
@@ -277,7 +270,7 @@ def search(store, query, postcode="", conn=None):
     if any(identity <= (name_words(c['name']) | name_words(c.get('brand') or '')) for c in direct):
         return results
     try:
-        found = _fetch(store, fallback_query, postcode, conn=conn)
+        found = _catalogue_lookup(store, fallback_query, conn=conn, postcode=postcode)
         wanted = name_words(fallback_query)
         return [dict(c, _match_query=fallback_query) for c in found
                 if (not brand or normalized_name(c.get('brand') or '') == normalized_name(brand))

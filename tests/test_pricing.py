@@ -172,20 +172,9 @@ class PricingAPI(unittest.IsolatedAsyncioTestCase):
         app.dependency_overrides[current_user] = lambda: {'id': 1}
         self.app = app
         self.client = httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://test')
-        self.patches = []
-        self.searches = {}
-        for store in stores.STORES:
-            mocked = patch.object(stores, 'search_' + store, return_value=[])
-            self.patches.append(mocked)
-            self.searches[store] = mocked.start()
-        coles_browser = patch.object(stores, 'search_coles_browser', return_value=[])
-        self.patches.append(coles_browser)
-        self.searches['coles_browser'] = coles_browser.start()
 
     async def asyncTearDown(self):
         self.timer.cancel()
-        for mocked in self.patches:
-            mocked.stop()
         await self.client.aclose()
         self.db.close()
 
@@ -197,24 +186,20 @@ class PricingAPI(unittest.IsolatedAsyncioTestCase):
         self.db.execute("INSERT INTO iga_catalogue(item_id,name,price) VALUES('123','Milk',3.4)")
         found = (await self.client.get('/api/pricing/search?store=iga&q=milk')).json()
         self.assertEqual(found[0]['store_item_id'], '123')
-        self.searches['iga'].assert_not_called()
         # Woolworths and Aldi are matched against their own local
-        # catalogues too, same as Coles below -- never a live request.
+        # catalogues too, same as Coles below.
         self.db.execute("INSERT INTO woolworths_catalogue(stockcode,name,price) VALUES(1,'Milk 2L',3.4)")
         self.db.execute("INSERT INTO aldi_catalogue(item_id,name,price) VALUES('a1','Milk 2L',3.4)")
         self.db.commit()
         for store in ('aldi', 'woolworths'):
             found = (await self.client.get(f'/api/pricing/search?store={store}&q=milk')).json()
             self.assertEqual(found[0]['name'], 'Milk 2L')
-            self.searches[store].assert_not_called()
-        # Coles doesn't go through its live search at all -- it's a lookup
-        # against the catalogue crawled on a schedule (see
+        # Coles is a lookup against the catalogue crawled on a schedule (see
         # scripts/coles_catalogue_crawl.py), which is just the request's db.
         self.db.execute("INSERT INTO coles_catalogue(coles_id,name,price) VALUES(1,'Milk 2L',3.4)")
         self.db.commit()
         found = (await self.client.get('/api/pricing/search?store=coles&q=milk')).json()
         self.assertEqual(found[0]['name'], 'Milk 2L')
-        self.searches['coles'].assert_not_called()
         with patch.object(pricing, '_catalogue_lookup', side_effect=ValueError('db error')), self.assertLogs(level='WARNING'):
             self.assertEqual((await self.client.get('/api/pricing/search?store=coles&q=milk')).status_code, 502)
         self.assertEqual((await self.client.put('/api/pricing/stores/unknown', json={'enabled': True})).status_code, 404)
@@ -283,8 +268,6 @@ class PricingAPI(unittest.IsolatedAsyncioTestCase):
         # Each missing store is searched once, locally, so nothing waits.
         sleep.assert_not_called()
         self.assertEqual(self.db.execute("SELECT store_item_id FROM product_store_links WHERE product_id=1").fetchone()[0], 'kept')
-        self.searches['aldi'].assert_not_called()
-        self.searches['coles'].assert_not_called()
 
     async def test_product_history_medians_specials_and_purchases(self):
         url = '/api/pricing/products/1/history'
@@ -371,12 +354,7 @@ class PricingAPI(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([link['store'] for link in links], ['coles'])
         self.assertEqual(links[0]['latest_check']['price'], 3.4)
         self.assertEqual(links[0]['store_item_id'], '123')
-        self.searches['iga'].assert_not_called()
-        self.searches['coles'].assert_not_called()
-        self.searches['woolworths'].assert_not_called()
-        self.searches['aldi'].assert_not_called()
         await self.client.put(f'/api/products/{product_id}', json={'name': 'Milk', 'unit_id': 1})
-        self.searches['coles'].assert_not_called()
 
     async def test_creation_survives_site_and_whole_hook_failure(self):
         with patch.object(pricing, '_catalogue_lookup', side_effect=ValueError('db error')), self.assertLogs(level='WARNING'):
@@ -464,7 +442,7 @@ class ScoredMatching(unittest.TestCase):
             conn.row_factory = sqlite3.Row
             conn.executescript(database.SCHEMA)
             conn.execute("INSERT INTO woolworths_catalogue(stockcode,name) VALUES(1,'Carrots')")
-            with patch.object(pricing, '_fetch', wraps=pricing._fetch) as fetch:
+            with patch.object(pricing, '_catalogue_lookup', wraps=pricing._catalogue_lookup) as fetch:
                 result = pricing.search('woolworths', 'carrot', conn=conn)
             self.assertEqual(fetch.call_count, 1)
             self.assertEqual(result[0]['name'], 'Carrots')
@@ -485,17 +463,9 @@ class ScoredMatching(unittest.TestCase):
                 ('a1','Carrots 1kg','','1kg', 1.9);
         """)
         db.commit()
-        with patch.object(pricing.stores, 'search_coles') as coles_live, \
-             patch.object(pricing.stores, 'search_coles_browser') as coles_browser, \
-             patch.object(pricing.stores, 'search_woolworths') as ww_live, \
-             patch.object(pricing.stores, 'search_aldi') as aldi_live:
-            coles = pricing.search('coles', 'carrot', conn=db)
-            woolworths = pricing.search('woolworths', 'carrot', conn=db)
-            aldi = pricing.search('aldi', 'carrot', conn=db)
-        coles_live.assert_not_called()
-        coles_browser.assert_not_called()
-        ww_live.assert_not_called()
-        aldi_live.assert_not_called()
+        coles = pricing.search('coles', 'carrot', conn=db)
+        woolworths = pricing.search('woolworths', 'carrot', conn=db)
+        aldi = pricing.search('aldi', 'carrot', conn=db)
         self.assertEqual([r['name'] for r in coles if r['name'] == 'Carrots 1kg'], ['Carrots 1kg'])
         self.assertEqual(woolworths[0]['name'], 'Carrots 1kg')
         self.assertEqual(aldi[0]['name'], 'Carrots 1kg')
@@ -540,69 +510,13 @@ class StoreParsers(unittest.TestCase):
     def session(self, handler):
         return httpx.Client(transport=httpx.MockTransport(handler), headers=stores.HEADERS, timeout=15, follow_redirects=True)
 
-    def test_woolworths_handshake_and_nested_products(self):
-        requests = []
-        def handler(request):
-            requests.append(request)
-            self.assertIn('Mozilla', request.headers['user-agent'])
-            self.assertEqual(request.extensions['timeout']['read'], 15)
-            if request.method == 'GET':
-                return httpx.Response(200, headers={'Set-Cookie': 'session=ready; Path=/'})
-            self.assertIn('session=ready', request.headers['cookie'])
-            self.assertEqual(json.loads(request.content)['SearchTerm'], 'milk')
-            self.assertEqual(json.loads(request.content)['PageSize'], 36)
-            return httpx.Response(200, json={'Products': [{'Products': [{'Stockcode': 123, 'Name': 'Milk', 'Price': 0}]}]})
-        with patch.object(stores, 'client', lambda: self.session(handler)):
-            found = stores.search_woolworths('milk', 100)
-        self.assertEqual(found[0]['store_item_id'], '123')
-        self.assertEqual(found[0]['price'], 0)
-        self.assertEqual([r.method for r in requests], ['GET', 'POST'])
-
-    def test_coles_next_data_and_non_product_filter(self):
-        data = {'props': {'pageProps': {'searchResults': {'results': [
-            {'_type': 'AD'}, {'_type': 'PRODUCT', 'id': 123, 'name': 'Milk', 'pricing': {
-                'now': 3.4, 'was': 4, 'unit': {'price': 1.7, 'ofMeasureQuantity': 1, 'ofMeasureType': 'L'}, 'onlineSpecial': True}}
-        ]}}}}
-        html = '<script nonce="x" type="application/json" id="__NEXT_DATA__">' + json.dumps(data) + '</script>'
-        def handler(request):
-            self.assertEqual(request.url.params['q'], 'milk')
-            return httpx.Response(200, text=html)
-        with patch.object(stores, 'client', lambda: self.session(handler)):
-            found = stores.search_coles('milk')
-        self.assertEqual(found[0]['price'], 3.4)
-        self.assertEqual(found[0]['unit_measure'], '1L')
-        self.assertTrue(found[0]['on_special'])
-        with patch.object(stores, 'client', lambda: self.session(lambda _: httpx.Response(200, text='<html/>'))):
-            with self.assertRaises(ValueError):
-                stores.search_coles('milk')
-
-    def test_coles_browser_fallback_parses_the_same_next_data_shape(self):
-        data = {'props': {'pageProps': {'searchResults': {'results': [
-            {'_type': 'AD'}, {'_type': 'PRODUCT', 'id': 9, 'name': 'Carrots', 'pricing': {'now': 2.5, 'unit': {}}}
-        ]}}}}
-        found = stores._coles_products_from_next_data(json.dumps(data), 12)
-        self.assertEqual(found, [{'store_item_id': '9', 'name': 'Carrots', 'brand': '', 'size': '',
-                                   'price': 2.5, 'was_price': None, 'price_basis': {}, 'unit_price': None, 'unit_measure': '',
-                                   'on_special': False}])
-        with self.assertRaises(ValueError):
-            stores._coles_products_from_next_data(json.dumps({'props': {}}), 12)
-
-    def test_coles_retries_with_fresh_session_then_matches_from_the_catalogue(self):
-        data = {'props': {'pageProps': {'searchResults': {'results': []}}}}
-        html = '<script id="__NEXT_DATA__">' + json.dumps(data) + '</script>'
-        with patch.object(stores, 'client', side_effect=[
-                self.session(lambda _: httpx.Response(200, text='<html/>')),
-                self.session(lambda _: httpx.Response(200, text=html))]) as clients, patch.object(stores.time, 'sleep') as sleep:
-            self.assertEqual(stores.search_coles('milk'), [])
-            self.assertEqual(clients.call_count, 2)
-            sleep.assert_called_once_with(0.5)
+    def test_coles_matches_only_from_the_catalogue(self):
         db = prepare(sqlite3.connect(':memory:'))
         self.addCleanup(db.close)
         db.execute("UPDATE store_settings SET enabled=(store='coles')")
         db.commit()
         # Nothing in the local catalogue for it yet -- stays unmatched,
-        # same as any store genuinely not carrying an item, no live
-        # request and no error either.
+        # same as any store genuinely not carrying an item, and no error.
         result = pricing.auto_match_all(db)
         self.assertEqual(result['unmatched'], [{'product_id': 1, 'name': 'Milk 2L'}])
         self.assertEqual(db.execute('SELECT COUNT(*) FROM product_store_links').fetchone()[0], 0)
@@ -611,15 +525,14 @@ class StoreParsers(unittest.TestCase):
         result = pricing.auto_match_all(db)
         self.assertEqual(result['matched'], [{'product_id': 1, 'name': 'Milk 2L', 'store': 'coles'}])
 
-    def test_aldi_fallback_and_per_kg_produce(self):
+    def test_aldi_per_kg_produce(self):
         arr = [{'products': 1}, [2], {'sku': 3, 'name': 4, 'price': 5}, '123', 'Brown Onions per kg', 2.49]
         paths = []
         def handler(request):
             paths.append(request.url.path)
             return httpx.Response(200, text='<script id="__NUXT_DATA__">' + json.dumps(arr) + '</script>')
-        with patch.object(stores, '_categories', return_value=['/products/fresh/k/1']), \
-                patch.object(stores, 'client', lambda: self.session(handler)):
-            result = stores.search_aldi('brown onions')
+        with patch.object(stores, 'client', lambda: self.session(handler)):
+            result, _ = stores.browse_aldi_category('/products/fresh/k/1')
         self.assertEqual(paths, ['/products/fresh/k/1'])
         self.assertEqual(result[0]['name'], 'Brown Onions per kg')
         self.assertEqual(result[0]['unit_measure'], 'kg')
@@ -654,7 +567,7 @@ class StoreParsers(unittest.TestCase):
         self.assertEqual(found['cycle'], {'self': None})
         self.assertEqual(stores._unflatten([['Reactive', 1], {'name': 2}, 'Milk']), {'name': 'Milk'})
 
-    def test_aldi_nav_cached_category_payload_and_failure(self):
+    def test_aldi_nav_is_cached_and_its_category_payload_read(self):
         arr = [{'products': 1}, [2], {'sku': 3, 'name': 4, 'price': 5}, '123', 'Dairy Milk', 3.4]
         urls = []
         def handler(request):
@@ -663,13 +576,13 @@ class StoreParsers(unittest.TestCase):
                 return httpx.Response(200, text='<a href="/products/dairy-eggs-fridge/k/960000000">Dairy</a>')
             return httpx.Response(200, text='<script id="__NUXT_DATA__">' + json.dumps(arr) + '</script>')
         with tempfile.TemporaryDirectory() as directory, patch.object(database, 'DATA_DIR', Path(directory)), \
-                patch.object(stores, '_category_cache', (0, [])), patch.object(stores, 'client', lambda: self.session(handler)):
-            self.assertEqual(stores.search_aldi('Dairy Milk')[0]['price'], 3.4)
-            self.assertEqual(stores.search_aldi('Dairy Milk')[0]['store_item_id'], '123')
+                patch.object(stores, '_category_cache', (0, [])), self.session(handler) as session:
+            self.assertEqual(stores._categories(session), ['/products/dairy-eggs-fridge/k/960000000'])
+            self.assertEqual(stores._categories(session), ['/products/dairy-eggs-fridge/k/960000000'])
             self.assertEqual(sum(url.endswith('.au/') for url in urls), 1)
-            self.assertEqual(stores.search_aldi('Unknown'), [])
-            with patch.object(stores, 'payload', side_effect=ValueError('bad data')), self.assertLogs(level='WARNING'):
-                self.assertTrue(stores.search_aldi('Dairy Milk').failed)
+            self.assertTrue((Path(directory) / 'aldi_categories.json').exists())
+            products, _ = stores.browse_aldi_category('/products/dairy-eggs-fridge/k/960000000', session=session)
+        self.assertEqual((products[0]['item_id'], products[0]['price']), ('123', 3.4))
 
     def test_iga_resolves_nearest_store_and_browses_a_category(self):
         stores._IGA_STORE_CACHE.clear()

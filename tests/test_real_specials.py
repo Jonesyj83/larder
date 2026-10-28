@@ -81,16 +81,6 @@ class WoolworthsWasPrice(unittest.TestCase):
         products, _ = stores.browse_woolworths_category("1_6E4F4E4", session=FakeSession(data))
         self.assertEqual([p["was_price"] for p in products], [None, 4.5])
 
-    def test_search_marks_only_a_real_discount_as_special(self):
-        data = {"Products": [{"Products": [woolworths_api_product(1, "Full Cream Milk 2L", 3.1, 3.1),
-                                           woolworths_api_product(2, "Lite Milk 2L", 3.0, 4.5)]}]}
-        session = FakeSession(data)
-        session.post = lambda *args, **kwargs: FakeResponse(data)
-        with patch.object(stores, 'client') as client:
-            client.return_value.__enter__.return_value = session
-            found = stores.search_woolworths('milk')
-        self.assertEqual([(p["was_price"], p["on_special"]) for p in found], [(None, False), (4.5, True)])
-
     def test_crawl_stores_no_was_price_without_a_discount(self):
         rows = [{"stockcode": 1, "name": "Full Cream Milk 2L", "brand": "Woolworths", "size": "2L",
                  "price": 3.1, "was_price": 3.1, "unit_price": 1.55, "unit_measure": "1L"},

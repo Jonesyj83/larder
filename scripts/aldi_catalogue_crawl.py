@@ -1,10 +1,8 @@
 #!/usr/bin/env python3
 """Rebuilds the local Aldi catalogue by walking every category page.
 
-search_aldi() already visits a handful of category pages per query and
-throws away anything that isn't a good match for the search term -- this
-walks every one of Aldi's real category pages (same ones their own site
-links to) and keeps everything, so matching becomes a local lookup and
+This walks every one of Aldi's real category pages (same ones their own
+site links to) and keeps everything, so matching is a local lookup and
 every product gets a timestamped history entry on every run, the same
 idea as the Coles and Woolworths catalogue crawls.
 

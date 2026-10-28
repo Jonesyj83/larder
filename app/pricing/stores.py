@@ -33,11 +33,6 @@ def is_on_special(price, was_price):
     return discount_was_price(price, was_price) is not None
 
 
-class FailedResults(list):
-    """An empty result marked as a failed lookup rather than no matches."""
-    failed = True
-
-
 def client():
     return httpx.Client(headers=HEADERS, timeout=15, follow_redirects=True)
 
@@ -83,8 +78,7 @@ class ColesBrowserSession:
         self._page.goto(full, wait_until="domcontentloaded", timeout=20000)
         # Incapsula's challenge resolves client-side within a couple of
         # seconds once a real browser clears it -- nothing stable to poll
-        # for before then, so a flat wait is simplest and matches the
-        # existing search_coles_browser() fallback's approach.
+        # for before then, so a flat wait is simplest.
         self._page.wait_for_timeout(2000)
         raw = self._page.evaluate("document.getElementById('__NEXT_DATA__')?.textContent")
         if not raw:
@@ -246,24 +240,6 @@ def _weight_basis(store, product):
     return {}
 
 
-def search_woolworths(query: str, limit: int = 12):
-    with client() as session:
-        session.get("https://www.woolworths.com.au/").raise_for_status()
-        response = session.post("https://www.woolworths.com.au/apis/ui/Search/products",
-                                json={"SearchTerm": query, "PageNumber": 1, "PageSize": max(1, min(limit, 36))})
-        response.raise_for_status()
-        data = response.json()
-    if "Products" not in data:
-        raise ValueError("Missing Woolworths Products")
-    flat = [p for block in data.get("Products") or [] for p in (block.get("Products") or [block])]
-    return [{"store_item_id": str(p["Stockcode"]), "name": p["Name"], "brand": p.get("Brand", ""),
-             "size": p.get("PackageSize", ""), "price": p.get("Price"),
-             "was_price": discount_was_price(p.get("Price"), p.get("WasPrice")),
-             "unit_price": p.get("CupPrice"), "unit_measure": p.get("CupMeasure") or "",
-             "on_special": is_on_special(p.get("Price"), p.get("WasPrice")),
-             "price_basis": _weight_basis("woolworths", p)} for p in flat if p.get("Stockcode")]
-
-
 # The department-level category ids Woolworths' own category tree lists
 # (apis/ui/PiesCategoriesWithSpecials), minus the promotional/non-grocery
 # ones (Specials, seasonal gift pushes, Electronics, Front of Store) --
@@ -280,7 +256,7 @@ WOOLWORTHS_CATALOGUE_CATEGORIES = (
 def woolworths_browse_session():
     """One cookied session for a whole crawl run -- the category browse
     endpoint isn't bot-walled, just needs a visitor cookie picked up from
-    the homepage first the same way the search API already does."""
+    the homepage first."""
     session = client()
     session.get("https://www.woolworths.com.au/").raise_for_status()
     return session
@@ -317,56 +293,6 @@ def browse_woolworths_category(category_id: str, page: int = 1, page_size: int =
     return out, data.get("TotalRecordCount") or 0
 
 
-def search_coles(query: str, limit: int = 12):
-    for attempt in range(2):
-        try:
-            with client() as session:
-                response = session.get("https://www.coles.com.au/search/products", params={"q": query})
-                response.raise_for_status()
-            data = payload(response.text, "__NEXT_DATA__")
-            search = data.get("props", {}).get("pageProps", {}).get("searchResults")
-            if not isinstance(search, dict) or "results" not in search:
-                raise ValueError("Missing Coles search results")
-            break
-        except (ValueError, httpx.HTTPError) as exc:
-            if attempt:
-                raise ValueError("Coles search unavailable after retry; the store may be blocking requests") from exc
-            time.sleep(0.5)
-    out = []
-    for p in (search.get("results") or [])[:max(1, min(limit, 36))]:
-        if p.get("_type") != "PRODUCT":
-            continue
-        pricing = p.get("pricing") or {}
-        unit = pricing.get("unit") or {}
-        out.append({"store_item_id": str(p["id"]), "name": p["name"], "brand": p.get("brand", ""),
-                    "size": p.get("size", ""), "price": pricing.get("now"),
-                    "was_price": discount_was_price(pricing.get("now"), pricing.get("was")),
-                    "price_basis": _weight_basis("coles", p), "unit_price": unit.get("price"),
-                    "unit_measure": f"{unit.get('ofMeasureQuantity') or ''}{unit.get('ofMeasureType') or ''}",
-                    "on_special": is_on_special(pricing.get("now"), pricing.get("was"))})
-    return out
-
-
-def _coles_products_from_next_data(raw_json, limit):
-    data = json.loads(raw_json)
-    search = data.get("props", {}).get("pageProps", {}).get("searchResults")
-    if not isinstance(search, dict) or "results" not in search:
-        raise ValueError("Missing Coles search results")
-    out = []
-    for p in (search.get("results") or [])[:max(1, min(limit, 36))]:
-        if p.get("_type") != "PRODUCT":
-            continue
-        pricing = p.get("pricing") or {}
-        unit = pricing.get("unit") or {}
-        out.append({"store_item_id": str(p["id"]), "name": p["name"], "brand": p.get("brand", ""),
-                    "size": p.get("size", ""), "price": pricing.get("now"),
-                    "was_price": discount_was_price(pricing.get("now"), pricing.get("was")),
-                    "price_basis": _weight_basis("coles", p), "unit_price": unit.get("price"),
-                    "unit_measure": f"{unit.get('ofMeasureQuantity') or ''}{unit.get('ofMeasureType') or ''}",
-                    "on_special": is_on_special(pricing.get("now"), pricing.get("was"))})
-    return out
-
-
 # The categories listed on coles.com.au/browse, excluding tobacco (we're
 # not pricing that) -- walked page by page to build the full catalogue.
 CATALOGUE_CATEGORIES = (
@@ -378,8 +304,8 @@ CATALOGUE_CATEGORIES = (
 
 
 def browse_coles_category(category: str, page: int = 1, session=None):
-    """One page of a Coles browse-category listing. Unlike search_coles(),
-    these pages aren't behind the bot wall at all -- just plain product
+    """One page of a Coles browse-category listing. Unlike Coles' search
+    pages, these aren't behind the bot wall at all -- just plain product
     listings, same as any shopper scrolling the category in a browser.
 
     Pass a shared session (from coles_browse_session()) when fetching many
@@ -411,39 +337,6 @@ def browse_coles_category(category: str, page: int = 1, session=None):
                     "unit_measure": f"{unit.get('ofMeasureQuantity') or ''}{unit.get('ofMeasureType') or ''}",
                     "classification": _classification("coles", p)})
     return out, search.get("noOfResults") or 0
-
-
-def search_coles_browser(query: str, limit: int = 12):
-    """Coles sits behind a bot-detection challenge that a plain HTTP request
-    can't get past (even a real browser gets served a blank decoy page
-    unless it's patched to hide the usual automation fingerprints). This is
-    the fallback path for when search_coles() above comes back empty-handed:
-    a real, stealth-patched browser tab, used only when it's actually
-    needed since it's much slower than a plain request."""
-    from playwright.sync_api import sync_playwright
-    from playwright_stealth import Stealth
-    from urllib.parse import quote
-    try:
-        with sync_playwright() as p:
-            browser = p.chromium.launch(headless=True)
-            try:
-                context = browser.new_context(user_agent=HEADERS["User-Agent"])
-                page = context.new_page()
-                Stealth().apply_stealth_sync(page)
-                page.goto(f"https://www.coles.com.au/search/products?q={quote(query)}",
-                           wait_until="domcontentloaded", timeout=20000)
-                # The challenge resolves itself client-side within a couple of
-                # seconds once a real browser passes it; there's nothing to
-                # poll for before then, so a flat wait is simplest.
-                page.wait_for_timeout(3000)
-                raw = page.evaluate("document.getElementById('__NEXT_DATA__')?.textContent")
-                if not raw:
-                    raise ValueError("No __NEXT_DATA__ on the page")
-            finally:
-                browser.close()
-    except Exception as exc:
-        raise ValueError("Coles search unavailable (bot check didn't clear)") from exc
-    return _coles_products_from_next_data(raw, limit)
 
 
 def _unflatten(arr):
@@ -525,73 +418,10 @@ def _product_dicts(value):
             yield from _product_dicts(nested)
 
 
-def search_aldi(query: str, limit: int = 12):
-    words = set(re.findall(r"[a-z]+", query.lower()))
-    expanded = set(words)
-    for word, aliases in {"pork": {"meat"}, "chops": {"pork"}, "potato": {"potatoes"},
-                          "potatoes": {"potato"}, "milk": {"dairy"}, "cream": {"dairy"},
-                          "onion": {"onions", "fruit", "vegetables"}, "onions": {"onion", "fruit", "vegetables"},
-                          "garlic": {"vegetables", "fruit"}, "capsicum": {"vegetables", "pepper"},
-                          "pepper": {"vegetables", "capsicum"}, "carrot": {"carrots", "vegetables"},
-                          "carrots": {"carrot", "vegetables"}, "tomato": {"tomatoes", "vegetables"},
-                          "tomatoes": {"tomato", "vegetables"}, "chicken": {"meat", "poultry"},
-                          "beef": {"meat"}, "mince": {"meat"}, "cheese": {"dairy", "fridge"},
-                          "bread": {"bakery"}, "butter": {"dairy", "fridge"},
-                          "egg": {"eggs", "dairy"}, "eggs": {"egg", "dairy"}}.items():
-        if word in words:
-            expanded.update(aliases)
-    try:
-        with client() as session:
-            links = _categories(session)
-            if words & {"onion", "onions", "garlic", "capsicum", "pepper", "carrot", "carrots", "tomato", "tomatoes", "potato", "potatoes"}:
-                expanded.update({"fresh", "vegetables"})
-            scored = sorted(((len(expanded & set(re.findall(r"[a-z]+", path))), path) for path in links), reverse=True)
-            paths = [path for score, path in scored if score][:3]
-            if not paths:
-                # Broad departments cover more ground than eight unrelated leaf pages.
-                broad = [path for _, path in scored if len(path.strip("/").split("/")) == 4]
-                preferred = ("fruits-vegetables", "pantry", "dairy-eggs-fridge", "meat-seafood", "bakery", "cleaning-household")
-                broad.sort(key=lambda path: next((i for i, word in enumerate(preferred) if word in path), len(preferred)))
-                paths = (broad + [path for _, path in scored if path not in broad])[:8]
-            out = {}
-            for path in paths:
-                response = session.get("https://www.aldi.com.au" + path)
-                response.raise_for_status()
-                data = _unflatten(payload(response.text, "__NUXT_DATA__"))
-                for p in _product_dicts(data):
-                    name = p.get("name") or p.get("displayName")
-                    if not isinstance(name, str):
-                        continue
-                    name_words = set(re.findall(r"[a-z]+", re.sub(r"\bper\s+kg\b", "", name.casefold())))
-                    overlap = len(words & name_words)
-                    if overlap < max(1, len(words) - 1):
-                        continue
-                    score = overlap / len(words | name_words)
-                    price = p.get("price")
-                    if isinstance(price, dict):
-                        price = price.get("amount", price.get("value"))
-                    if isinstance(price, int) and not isinstance(price, bool):
-                        price = price / 100
-                    item_id = str(p.get("sku") or p.get("productId") or p.get("code"))
-                    out[item_id] = {"store_item_id": item_id, "name": name, "brand": p.get("brandName") or "",
-                                    "size": p.get("sellingSize") or "", "price": price, "price_basis": _weight_basis("aldi", p),
-                                    "was_price": discount_was_price(price, p.get("wasPrice")),
-                                    "unit_price": price if re.search(r"\bper\s+kg\b", name, re.I) else None,
-                                    "unit_measure": "kg" if re.search(r"\bper\s+kg\b", name, re.I) else "",
-                                    "on_special": is_on_special(price, p.get("wasPrice")), "_score": score}
-            return sorted(out.values(), key=lambda item: item["_score"], reverse=True)[:max(1, min(limit, 36))]
-    except Exception:
-        log.warning("Aldi lookup failed", exc_info=True)
-        return FailedResults()
-
-
 def browse_aldi_category(path: str, session=None):
-    """Every product on one Aldi category page, no relevance filtering --
-    search_aldi() above already does the heavy lifting of fetching and
-    parsing a category page, this just keeps everything instead of
-    throwing out anything that doesn't match a search term. Aldi's pages
-    render their whole category in one response, so there's no further
-    pagination to walk."""
+    """Every product on one Aldi category page. Aldi's pages render their
+    whole category in one response, so there's no further pagination to
+    walk."""
     owns_session = session is None
     session = session or client()
     try:
@@ -692,8 +522,3 @@ def browse_iga_category(store_id, category, page=1, page_size=36, session=None):
     if not results and (page - 1) * page_size < data["total"]:
         raise ValueError("Incomplete IGA category page")
     return results, data["total"]
-
-
-def search_iga(query: str, limit: int = 12, postcode: str = ""):
-    from . import _catalogue_lookup
-    return _catalogue_lookup("iga", query, limit=limit, postcode=postcode)

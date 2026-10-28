@@ -3,7 +3,6 @@ import json
 import sqlite3
 import subprocess
 import unittest
-from unittest.mock import patch
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -418,39 +417,6 @@ const api = async (path, options) => {
         self.assertEqual(bt.tasks[0].args[1], 'Loose')
         created = db.execute("SELECT id FROM products WHERE name='Loose'").fetchone()
         self.assertIsNotNone(created)
-
-    def test_add_never_calls_coles_live_only_the_other_stores(self):
-        import tempfile
-        from app import db as database
-        from app.pricing import stores
-        from app.routes import shopping
-        from fastapi import BackgroundTasks
-        path = tempfile.mktemp()
-        self.addCleanup(lambda: __import__('os').remove(path) if __import__('os').path.exists(path) else None)
-        db = sqlite3.connect(path)
-        db.row_factory = sqlite3.Row
-        db.executescript(database.SCHEMA)
-        db.executescript("""
-            INSERT INTO units(id,name) VALUES(1,'piece');
-            INSERT INTO shopping_lists(id,name,kind) VALUES(1,'Home','order');
-            INSERT INTO store_settings(store,enabled) VALUES('coles',1),('woolworths',1),('aldi',1),('iga',1);
-        """)
-        bt = BackgroundTasks()
-        def reconnect():
-            c = sqlite3.connect(path)
-            c.row_factory = sqlite3.Row
-            return c
-        with patch.object(stores, 'search_coles') as coles, \
-             patch.object(stores, 'search_coles_browser') as coles_browser, \
-             patch.object(stores, 'search_woolworths', return_value=[]), \
-             patch.object(stores, 'search_aldi', return_value=[]), \
-             patch.object(stores, 'search_iga', return_value=[]):
-            shopping.add(shopping.ItemIn(name='Rice'), db=db, user={'id': None}, list_id=1, background_tasks=bt)
-            db.close()
-            for task in bt.tasks:
-                task.func(*task.args, connect=reconnect, **task.kwargs)
-        coles.assert_not_called()
-        coles_browser.assert_not_called()
 
     def test_estimates_multiply_quantity_by_store_price(self):
         self.run_logic('shopping.html', r'''
