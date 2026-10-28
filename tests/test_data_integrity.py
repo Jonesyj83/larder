@@ -698,5 +698,35 @@ class PictureUpload(OverHttp):
         self.assertEqual(self.query('SELECT picture FROM products WHERE id=?', (pid,)), [(saved,)])
 
 
+class CookReview(OverHttp):
+    from app.routes.mealplan import router as mealplan_router
+    routers = (mealplan_router,)
+
+    def test_bad_amounts_are_the_callers_fault(self):
+        db = database.connect()
+        try:
+            for amount in (0, -1, float('nan'), float('inf'), 'two', True, 2_000_000):
+                for recipe in ({'name': 'Soup', 'servings': amount, 'ingredients': [{'name': 'Leek', 'amount': 1, 'unit': 'g'}]},
+                               {'name': 'Soup', 'servings': 2, 'ingredients': [{'name': 'Leek', 'amount': amount, 'unit': 'g'}]}):
+                    with self.subTest(amount=amount), self.assertRaises(HTTPException) as caught:
+                        review_cook_recipe(db, recipe)
+                    self.assertEqual(caught.exception.status_code, 400)
+            for recipe in ('soup', {'name': 'Soup', 'servings': 2, 'ingredients': []},
+                           {'name': 'Soup', 'servings': 2, 'ingredients': [{'name': 'Leek', 'amount': 1, 'unit': 5}]}):
+                with self.assertRaises(HTTPException) as caught:
+                    review_cook_recipe(db, recipe)
+                self.assertEqual(caught.exception.status_code, 400)
+        finally:
+            db.close()
+
+    async def test_blank_ingredient_over_http_is_a_bad_request(self):
+        r = await self.client.post('/api/mealplan/from-cook-event', json={
+            'name': 'Soup', 'servings': 2, 'ingredients': [{'name': '   ', 'amount': 1, 'unit': 'g'}],
+            'uses': [{'day': '2026-11-02', 'slot': 'dinner', 'portions': 2}]})
+        self.assertEqual(r.status_code, 400, r.text)
+        self.assertEqual(self.query('SELECT COUNT(*) FROM meal_plan'), [(0,)])
+        self.assertEqual(self.query('SELECT COUNT(*) FROM recipes'), [(0,)])
+
+
 if __name__ == '__main__':
     unittest.main()

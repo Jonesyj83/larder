@@ -129,14 +129,14 @@ def _create_meal(data, db, user):
 def review_cook_recipe(db, parsed, wanted=None):
     def positive(value):
         if isinstance(value,bool) or not isinstance(value,(float,int)) or not math.isfinite(value) or value <= 0 or value > 1000000:
-            raise HTTPException(502, 'Recipe has invalid amounts or servings; nothing was saved')
+            raise HTTPException(400, 'Recipe has invalid amounts or servings; nothing was saved')
         return value
     if not isinstance(parsed,dict):
-        raise HTTPException(502, 'Invalid recipe; nothing was saved')
+        raise HTTPException(400, 'Invalid recipe; nothing was saved')
     servings = positive(parsed.get('servings'))
     items = parsed.get('ingredients')
     if not isinstance(items,list) or not 1 <= len(items) <= 50:
-        raise HTTPException(502, 'Recipe needs 1–50 ingredients; nothing was saved')
+        raise HTTPException(400, 'Recipe needs 1–50 ingredients; nothing was saved')
     units = {}
     for u in rows(db.execute('SELECT * FROM units')):
         for name in (u['name'],u['name_plural']):
@@ -150,13 +150,13 @@ def review_cook_recipe(db, parsed, wanted=None):
     remaining = {}
     for item in items:
         if not isinstance(item,dict) or not isinstance(item.get('name'),str) or not 1 <= len(item['name'].strip()) <= 200:
-            raise HTTPException(502, 'Invalid ingredient name; nothing was saved')
+            raise HTTPException(400, 'Invalid ingredient name; nothing was saved')
         amount = positive(item.get('amount')) * (wanted / servings if wanted else 1)
         if not math.isfinite(amount):
-            raise HTTPException(502, 'Invalid ingredient amount')
+            raise HTTPException(400, 'Invalid ingredient amount')
         unit = item.get('unit')
         if not isinstance(unit,str) or len(unit) > 80:
-            raise HTTPException(502, 'Invalid ingredient unit; nothing was saved')
+            raise HTTPException(400, 'Invalid ingredient unit; nothing was saved')
         name = item['name'].strip()
         match = next((p for p in products if p['name'].casefold() == name.casefold()),None)
         unit_id = units.get(unit.strip().casefold())
