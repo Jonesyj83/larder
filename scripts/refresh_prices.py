@@ -21,6 +21,7 @@ None of the catalogue work makes a request, so none of it is paced.
 """
 import logging
 from pathlib import Path
+import sqlite3
 import sys
 
 if __package__ in (None, ""):
@@ -32,28 +33,47 @@ from app.pricing import auto_match_all, refresh_link_price
 log = logging.getLogger(__name__)
 
 
+def _database_busy(exc):
+    # Another connection held the write lock for longer than the connection's
+    # busy timeout. Extended codes (SQLITE_BUSY_SNAPSHOT and so on) share the
+    # primary code in their low byte.
+    code = getattr(exc, "sqlite_errorcode", None)
+    return code is not None and code & 0xff in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED)
+
+
 def refresh_prices(db, match_limit=None, only_stores=None, exclude_stores=(), match=True):
     skipped = set(exclude_stores)
     if only_stores:
         enabled = {r["store"] for r in db.execute("SELECT store FROM store_settings WHERE enabled=1")}
         skipped |= enabled - set(only_stores)
-    outcomes = {"recorded": 0, "unchanged": 0, "stale": 0, "missing": 0}
+    outcomes = {"recorded": 0, "unchanged": 0, "stale": 0, "missing": 0, "busy": 0}
     links = db.execute("""SELECT l.* FROM product_store_links l
         JOIN store_settings s ON s.store=l.store WHERE s.enabled=1 ORDER BY l.store,l.id""").fetchall()
     for link in links:
         if link["store"] in skipped:
             continue
-        with db:
-            outcomes[refresh_link_price(db, link)] += 1
+        try:
+            with db:
+                outcome = refresh_link_price(db, link)
+        except sqlite3.OperationalError as exc:
+            if not _database_busy(exc):
+                raise
+            # Rolled back with nothing written, so this link just waits for
+            # tomorrow night; the rest of the run, matching and Aldi's
+            # specials included, still goes ahead.
+            log.warning("Skipped %s link %s, the database was busy: %s", link["store"], link["id"], exc)
+            outcome = "busy"
+        outcomes[outcome] += 1
     matched = 0
     if match:
         matched = len(auto_match_all(db, excluded_stores=skipped, max_searches=match_limit)["matched"])
     summary = {"links_checked": sum(outcomes.values()), "prices_recorded": outcomes["recorded"],
                "unchanged": outcomes["unchanged"], "not_listed": outcomes["stale"],
-               "not_in_catalogue": outcomes["missing"], "matches_added": matched}
+               "not_in_catalogue": outcomes["missing"], "skipped_busy": outcomes["busy"], "matches_added": matched}
     log.info("Links checked: %(links_checked)s; new prices recorded: %(prices_recorded)s; "
              "unchanged: %(unchanged)s; no longer listed: %(not_listed)s; "
-             "not in the catalogue: %(not_in_catalogue)s; missing store matches added: %(matches_added)s", summary)
+             "not in the catalogue: %(not_in_catalogue)s; skipped while the database was busy: %(skipped_busy)s; "
+             "missing store matches added: %(matches_added)s", summary)
     return summary
 
 

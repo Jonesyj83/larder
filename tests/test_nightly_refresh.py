@@ -1,7 +1,10 @@
 """The nightly job works from the weekly catalogues and records only changes."""
+import shutil
 import sqlite3
+import tempfile
 import time
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 from app import db as database, pricing
@@ -137,6 +140,70 @@ class NightlyRefresh(unittest.TestCase):
             nightly.main()
         aldi.assert_called_once()
         self.assertEqual(calls, ['prices', 'closed'])
+
+
+class BusyDatabase(unittest.TestCase):
+    """Another connection holding the write lock while the refresh runs."""
+
+    def setUp(self):
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder)
+        path = Path(folder) / 'larder.db'
+        db = sqlite3.connect(path)
+        db.executescript(database.SCHEMA)
+        db.execute("INSERT INTO units(id,name) VALUES(1,'piece')")
+        db.execute("INSERT INTO store_settings(store,enabled) VALUES('woolworths',1)")
+        for n in (1, 2, 3):
+            db.execute("INSERT INTO products(id,name,unit_id) VALUES(?,?,1)", (n, f'Item {n}'))
+            db.execute("INSERT INTO woolworths_catalogue(stockcode,name,price) VALUES(?,?,?)", (n, f'Item {n}', n + .5))
+            db.execute("INSERT INTO product_store_links(id,product_id,store,store_item_id,store_name) "
+                       "VALUES(?,?,'woolworths',?,?)", (n, n, str(n), f'Item {n}'))
+        db.commit()
+        db.close()
+        # No waiting for the lock, so a held lock fails straight away.
+        self.db = sqlite3.connect(path, timeout=0)
+        self.db.row_factory = sqlite3.Row
+        self.blocker = sqlite3.connect(path, timeout=0)
+        self.addCleanup(self.db.close)
+        self.addCleanup(self.blocker.close)
+
+    def recorded(self):
+        return [r[0] for r in self.db.execute("SELECT link_id FROM store_price_checks ORDER BY link_id")]
+
+    def test_a_locked_write_skips_that_link_and_the_run_carries_on(self):
+        real = nightly.refresh_link_price
+        seen = []
+
+        def locked_for_the_second(db, link):
+            seen.append(link['id'])
+            if link['id'] != 2:
+                return real(db, link)
+            self.blocker.execute('BEGIN IMMEDIATE')
+            try:
+                return real(db, link)
+            finally:
+                self.blocker.rollback()
+        with patch.object(nightly, 'refresh_link_price', side_effect=locked_for_the_second), \
+             patch.object(nightly, 'auto_match_all', return_value={'matched': []}) as matching, \
+             self.assertLogs(nightly.log, level='WARNING') as logs:
+            result = refresh_prices(self.db)
+        self.assertEqual(seen, [1, 2, 3])
+        self.assertEqual(self.recorded(), [1, 3])
+        self.assertEqual((result['prices_recorded'], result['skipped_busy']), (2, 1))
+        matching.assert_called_once()
+        self.assertIn('woolworths link 2', logs.output[0])
+        self.assertIn('database was busy', logs.output[0])
+        # Tomorrow night, with the lock gone, it is picked up.
+        self.assertEqual(refresh_prices(self.db, match=False)['prices_recorded'], 1)
+        self.assertEqual(self.recorded(), [1, 2, 3])
+
+    def test_any_other_database_error_still_stops_the_run(self):
+        with patch.object(nightly, 'refresh_link_price', side_effect=sqlite3.OperationalError('no such table: x')):
+            with self.assertRaises(sqlite3.OperationalError):
+                refresh_prices(self.db)
+        with patch.object(nightly, 'refresh_link_price', side_effect=RuntimeError('bug')):
+            with self.assertRaises(RuntimeError):
+                refresh_prices(self.db)
 
 
 class NightlyRefreshUI(unittest.TestCase):
