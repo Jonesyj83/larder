@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field
 
 from .. import pricing
 from ..auth import current_user
-from ..db import begin, get_db, row, rows
+from ..db import begin, get_db, like_contains, row, rows
 from ..ingredients import MAX_AMOUNT
 from ..pictures import MAX_SIZE, fetch_picture, remove_picture, save_picture
 
@@ -84,8 +84,8 @@ def list_products(q: str = "", location_id: Optional[int] = None, db=Depends(get
     sql = PRODUCT_SQL + " WHERE 1=1"
     args = []
     if q:
-        sql += " AND p.name LIKE ?"
-        args.append(f"%{q}%")
+        sql += " AND p.name LIKE ? ESCAPE '\\'"
+        args.append(like_contains(q))
     if location_id:
         sql += " AND p.location_id = ?"
         args.append(location_id)

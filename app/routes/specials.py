@@ -6,7 +6,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from ..auth import current_user
-from ..db import begin, get_db, row, rows
+from ..db import begin, get_db, like_contains, row, rows
 from ..pricing import CATALOGUE_STALE_DAYS, fresh_catalogue_sql, record_new_price
 from ..stock import default_count_unit
 from .shopping import add_item, record_source, resolve_list, _match_in_background
@@ -200,7 +200,7 @@ def specials_page(db, store, page=1, page_size=50, q='', category='', deals='gro
         order = 'name COLLATE NOCASE'
     search_params = []
     if search:
-        pattern = '%' + q.strip().replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_') + '%'
+        pattern = like_contains(q.strip())
         search_params.extend((pattern, pattern))
     category_where = where + search
     if store == 'aldi':

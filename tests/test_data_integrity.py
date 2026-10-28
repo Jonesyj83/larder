@@ -728,5 +728,32 @@ class CookReview(OverHttp):
         self.assertEqual(self.query('SELECT COUNT(*) FROM recipes'), [(0,)])
 
 
+class LiteralSearch(unittest.TestCase):
+    def setUp(self):
+        self.db = memory_db()
+        self.db.executemany('INSERT INTO products(name,unit_id) VALUES(?,2)', [
+            ('Milk 100% Australian',), ('Milk 2L',), ('Rice_Basmati',), ('Rice Jasmine',), ('Back\\slash',), ('Backslash',)])
+        self.db.commit()
+
+    def tearDown(self):
+        self.db.close()
+
+    def test_product_search_takes_wildcards_literally(self):
+        from app.routes.products import list_products
+        found = lambda q: [p['name'] for p in list_products(q, None, self.db)]
+        self.assertEqual(found('%'), ['Milk 100% Australian'])
+        self.assertEqual(found('_'), ['Rice_Basmati'])
+        self.assertEqual(found('Rice_'), ['Rice_Basmati'])
+        self.assertEqual(found('\\'), ['Back\\slash'])
+        self.assertEqual(found('milk'), ['Milk 100% Australian', 'Milk 2L'])
+
+    def test_scan_name_lookup_takes_wildcards_literally(self):
+        from app.routes.scan import scan
+        found = lambda code: [p['name'] for p in scan(code, self.db)['matches']]
+        self.assertEqual(found('%'), ['Milk 100% Australian'])
+        self.assertEqual(found('e_B'), ['Rice_Basmati'])
+        self.assertEqual(found('Rice'), ['Rice Jasmine', 'Rice_Basmati'])
+
+
 if __name__ == '__main__':
     unittest.main()

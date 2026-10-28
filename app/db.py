@@ -856,6 +856,12 @@ def begin(db):
         db.execute("BEGIN IMMEDIATE")
 
 
+def like_contains(term):
+    """A LIKE pattern matching term anywhere, with % and _ in it taken literally.
+    Use with ESCAPE '\\'."""
+    return "%" + term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+
+
 def rows(cur):
     return [dict(r) for r in cur.fetchall()]
 

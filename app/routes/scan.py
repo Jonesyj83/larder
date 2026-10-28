@@ -4,7 +4,7 @@ import httpx
 from fastapi import APIRouter, Depends
 
 from ..auth import current_user
-from ..db import get_db, row, rows
+from ..db import get_db, like_contains, row, rows
 from .products import load_product
 
 router = APIRouter(prefix="/api/scan", tags=["scanning"], dependencies=[Depends(current_user)])
@@ -55,7 +55,7 @@ def scan(code: str, db=Depends(get_db)):
     if b:
         return {"found": True, "code": code, "barcode_amount": b["amount"], "product": load_product(db, b["product_id"])}
     # not a barcode we know, but maybe the scan was a product name typed in by hand
-    by_name = rows(db.execute("SELECT id, name, picture FROM products WHERE name LIKE ? ORDER BY name LIMIT 8",
-                              (f"%{code}%",)))
+    by_name = rows(db.execute("SELECT id, name, picture FROM products WHERE name LIKE ? ESCAPE '\\' ORDER BY name LIMIT 8",
+                              (like_contains(code),)))
     off = lookup_off(code) if len(code) >= 6 else None
     return {"found": False, "code": code, "off": off, "matches": by_name}
