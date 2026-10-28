@@ -325,9 +325,13 @@ function buildHistoryChart(history) {
     x:end === start ? 298 : 52 + (timestamp(p) - start) / (end - start) * 492,
     y:high === low ? 95 : 174 - (p.price - low) / (high - low) * 158,
     label:name + ' · ' + (p.checked_at || p.at).slice(0, 10) + ' · $' + p.price.toFixed(2)
-      + (p.fake_special ? ' · not really cheaper than usual' : '')
+      + (p.fake_special ? ' · not really cheaper than usual'
+        : p.special_verdict === 'not_enough_history' ? ' · on special · not enough price history yet to compare' : '')
   });
+  const unjudged = stores.filter(s => s.points.some(p => p.special_verdict === 'not_enough_history')).map(s => s.name);
   return {stores:stores.map(s => ({...s, points:s.points.map(p => point(p, s.name))})),
+    note:unjudged.length ? 'Not enough price history yet at ' + unjudged.join(', ')
+      + ' to tell whether a special is really cheaper than usual.' : '',
     purchases:purchases.map(p => point(p, 'Your purchase (amount paid)')),
     low:'$' + low.toFixed(2), high:'$' + high.toFixed(2),
     start:new Date(start).toISOString().slice(0, 10), end:new Date(end).toISOString().slice(0, 10)};

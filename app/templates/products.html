@@ -94,6 +94,7 @@
                     <span x-show="historyChart.purchases.length">● Your purchases (amount paid)</span>
                   </div>
                   <p class="muted small">Store lines show shelf prices; purchase dots show the amount paid, which may cover several items. Hover or focus a point for details. Hollow points mark specials not really cheaper than usual.</p>
+                  <p class="muted small" x-show="historyChart.note" x-text="historyChart.note"></p>
                 </section>
               </template>
               <label>Picture</label>

@@ -123,6 +123,7 @@
           <svg class="price-history-chart" viewBox="0 0 560 210" role="img" :aria-label="'Price history for ' + i.label" x-effect="drawHistory($el, i.historyChart)"></svg>
           </button>
           <span class="trend-label muted" x-show="!i.historyChart" x-text="i.pricingError || 'No price history yet'"></span>
+          <span class="trend-label muted small" x-show="i.historyChart?.note" x-text="i.historyChart?.note"></span>
         </div>
         <div class="qty-col">
           <div class="qty-stepper">
@@ -158,6 +159,7 @@
         <div class="row"><b id="history-title" class="grow" x-text="'Price history — ' + historyItem.label"></b><button type="button" x-ref="historyClose" @click="closeHistory()">Close</button></div>
         <svg class="price-history-chart" viewBox="0 0 960 420" role="img" :aria-label="'Price history for ' + historyItem.label" x-effect="drawHistory($el, historyItem.historyChart)"></svg>
         <div class="row"><template x-for="series in historyItem.historyChart.stores" :key="series.store"><span :style="{color: series.colour}" x-text="series.name"></span></template><span class="muted" x-show="historyItem.historyChart.purchases.length">● Your purchases</span></div>
+        <p class="muted small" x-show="historyItem.historyChart.note" x-text="historyItem.historyChart.note"></p>
       </div>
     </div>
   </template>

@@ -1,5 +1,4 @@
 import logging
-from statistics import median
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
@@ -134,26 +133,28 @@ def product_history(product_id: int, db=Depends(get_db)):
             "iga": ("iga_catalogue_history", "item_id"),
         }
         source = catalogue_history.get(link["store"])
-        observations = list(checks)
+        catalogue_rows = []
         if source:
             table, id_column = source
             catalogue_rows = rows(db.execute(
                 f"SELECT price,was_price,unit_price,unit_measure,price_basis,checked_at,id "
                 f"FROM {table} WHERE {id_column}=? ORDER BY checked_at,id",
                 (link["store_item_id"],)))
-            for observation in catalogue_rows:
-                observation.update(source="catalogue", on_special=is_on_special(
-                    observation["price"], observation["was_price"]), fake_special=False)
-            for check in checks:
-                check["source"] = "daily_check"
-                check["on_special"] = is_on_special(check["price"], check["was_price"])
-            observations.extend(catalogue_rows)
-        observations.sort(key=lambda item: (item["checked_at"], item["id"], item.get("source", "daily_check")))
-        prices = [item["price"] for item in observations if item["price"] is not None]
-        typical = median(prices) if prices else None
+        for observation in catalogue_rows:
+            observation["source"] = "catalogue"
+        for check in checks:
+            check["source"] = "daily_check"
+        observations = checks + catalogue_rows
+        observations.sort(key=lambda item: (item["checked_at"], item["id"], item["source"]))
+        # The usual price comes from the weekly catalogue observations only;
+        # the recorded checks are copies of those and would skew it.
+        typical, dates = pricing.usual_price(catalogue_rows)
         link["typical_price"] = typical
+        link["history_dates"] = dates
+        link["enough_history"] = typical is not None
         for item in observations:
-            item["fake_special"] = bool(item.get("on_special") and item["price"] is not None
-                and typical is not None and abs(item["price"] - typical) <= typical * .05 + 1e-9)
+            item["on_special"] = is_on_special(item["price"], item["was_price"])
+            item["special_verdict"] = pricing.special_verdict(item, typical)
+            item["fake_special"] = item["special_verdict"] == "not_cheaper"
         link["history"] = observations
     return {"stores": links, "purchases": purchase_history(db, product_id)}

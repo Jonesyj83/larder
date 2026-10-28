@@ -350,14 +350,14 @@ class PricingAPI(unittest.IsolatedAsyncioTestCase):
         link = pricing.link_product(self.db, 1, 'coles', '123', 'Milk', 1)
         empty = pricing.link_product(self.db, 1, 'iga', '456', 'Milk', 1)
         self.db.execute("UPDATE store_settings SET enabled=0 WHERE store='iga'")
-        # Insert out of chronological order, including a raised 'was' price,
-        # a real saving, an ordinary price, and an unavailable check.
-        for day, price, special, was in [(5, 10, True, 14), (1, 10, False, None),
-                (2, 10, False, None), (3, 7, True, 10), (4, None, True, 10),
-                (6, 9.5, True, 12), (7, 9.49, True, 12), (8, 10, False, None)]:
-            pricing.record_price(self.db, link, dict(CANDIDATE, price=price, on_special=special, was_price=was))
-            self.db.execute("UPDATE store_price_checks SET checked_at=? WHERE id=(SELECT MAX(id) FROM store_price_checks)",
-                            (f'2026-10-{day:02d} 12:00:00',))
+        self.db.execute("INSERT INTO coles_catalogue(coles_id,name,price) VALUES(123,'Milk',10)")
+        # Weekly catalogue observations, out of chronological order, including
+        # a raised 'was' price, a real saving, an ordinary price, and an
+        # unavailable one.
+        for day, price, was in [(5, 10, 14), (1, 10, None), (2, 10, None), (3, 7, 10),
+                                (4, None, 10), (6, 9.5, 12), (7, 9.49, 12), (8, 10, None)]:
+            self.db.execute("INSERT INTO coles_catalogue_history(coles_id,price,was_price,checked_at) VALUES(123,?,?,?)",
+                            (price, was, f'2026-10-{day:02d} 12:00:00'))
         self.db.execute("INSERT INTO stock_log(product_id,kind,amount,price,at) VALUES(1,'purchase',2,20,'2026-10-03')")
         self.db.execute("INSERT INTO stock_log(product_id,kind,amount,price,at) VALUES(1,'purchase',1,0,'2026-10-01')")
         self.db.execute("INSERT INTO stock_log(product_id,kind,amount,price) VALUES(1,'consume',-1,10)")
@@ -367,8 +367,12 @@ class PricingAPI(unittest.IsolatedAsyncioTestCase):
         data = response.json()
         coles, iga = data['stores']
         self.assertEqual(coles['typical_price'], 10)
+        self.assertEqual(coles['history_dates'], 7)
+        self.assertTrue(coles['enough_history'])
         self.assertEqual([c['price'] for c in coles['history']], [10, 10, 7, None, 10, 9.5, 9.49, 10])
         self.assertEqual([c['fake_special'] for c in coles['history']], [False, False, False, False, True, True, False, False])
+        self.assertEqual([c['special_verdict'] for c in coles['history']],
+                         [None, None, 'cheaper', None, 'not_cheaper', 'not_cheaper', 'cheaper', None])
         self.assertTrue(coles['history'][4]['on_special'])
         self.assertEqual(coles['history'][4]['was_price'], 14)
         self.assertEqual(iga['id'], empty)
@@ -762,8 +766,10 @@ class ColesCatalogueHistory(unittest.TestCase):
         self.db.commit()
 
     def record(self, price, was_price=None):
+        # One crawl a week, like the real schedule.
+        week = self.db.execute('SELECT COUNT(*) FROM coles_catalogue_history').fetchone()[0]
         self.db.execute("""INSERT INTO coles_catalogue_history(coles_id,price,was_price,checked_at)
-            VALUES(1,?,?,datetime('now'))""", (price, was_price))
+            VALUES(1,?,?,datetime('now',?))""", (price, was_price, f'-{7 * (10 - week)} days'))
         self.db.commit()
 
     def test_a_special_that_matches_the_usual_price_is_flagged_fake(self):
@@ -782,6 +788,15 @@ class ColesCatalogueHistory(unittest.TestCase):
         result = pricing.coles_catalogue_history(self.db, 1)
         self.assertEqual(result['typical_price'], 10)
         self.assertFalse(result['history'][-1]['fake_special'])
+
+    def test_a_special_on_too_few_weeks_is_not_judged(self):
+        for _ in range(3):
+            self.record(38, was_price=60)
+        result = pricing.coles_catalogue_history(self.db, 1)
+        self.assertIsNone(result['typical_price'])
+        self.assertFalse(result['enough_history'])
+        self.assertEqual({h['special_verdict'] for h in result['history']}, {'not_enough_history'})
+        self.assertFalse(any(h['fake_special'] for h in result['history']))
 
     def test_no_history_yet_returns_no_typical_price(self):
         result = pricing.coles_catalogue_history(self.db, 1)
@@ -832,6 +847,12 @@ const oops = e => {throw e;};
   assert.equal(chart.low, '$0.00');
   assert.equal(chart.high, '$10.00');
   assert.match(chart.stores[0].points[0].label, /not really cheaper than usual/);
+  assert.equal(chart.note, '');
+  const unjudged = page.buildHistoryChart({stores:[{store:'coles', enabled:1,
+    history:[{...check, fake_special:false, special_verdict:'not_enough_history'}]}], purchases:[]});
+  assert.match(unjudged.stores[0].points[0].label, /not enough price history yet/);
+  assert.doesNotMatch(unjudged.stores[0].points[0].label, /not really cheaper/);
+  assert.match(unjudged.note, /Not enough price history yet at Coles/);
   assert.ok(Number.isFinite(chart.purchases[0].x));
   const element = tag => ({tag, children:[], attrs:{},
     setAttribute(key, value) {this.attrs[key] = value;},

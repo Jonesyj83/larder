@@ -1201,18 +1201,47 @@ def auto_match_all(db, *, search_fn=None, before_search=None, excluded_stores=()
     return result
 
 
+# A special within 5% of the usual price is not really cheaper. Judging that
+# needs a few separate weekly observations; until then nothing is flagged.
+USUAL_PRICE_TOLERANCE = .05
+USUAL_PRICE_MIN_DATES = 4
+
+
+def usual_price(observations):
+    """Median shelf price over catalogue observations, one per date.
+
+    Only the weekly catalogue history counts: nightly copies of the same
+    price would weight it several times over. Returns (price, dates seen),
+    with price None when there are too few dates to say."""
+    by_date = {}
+    for item in sorted(observations, key=lambda item: (item["checked_at"] or "", item["id"])):
+        if item["price"] is not None and item["checked_at"]:
+            by_date[item["checked_at"][:10]] = item["price"]
+    if len(by_date) < USUAL_PRICE_MIN_DATES:
+        return None, len(by_date)
+    return median(by_date.values()), len(by_date)
+
+
+def special_verdict(observation, typical):
+    """None when not on special; otherwise whether it beats the usual price."""
+    if not stores.is_on_special(observation["price"], observation["was_price"]):
+        return None
+    if typical is None:
+        return "not_enough_history"
+    if abs(observation["price"] - typical) <= typical * USUAL_PRICE_TOLERANCE + 1e-9:
+        return "not_cheaper"
+    return "cheaper"
+
+
 def coles_catalogue_history(db, coles_id):
     """Every price the crawl has ever seen for one Coles product, oldest
-    first, plus whether each "was $X" claim actually matches what the
-    product has really sold for -- same 5%-of-typical rule the household's
-    own price-history graph uses, just against the product's own full
-    history instead of one household's purchases."""
+    first, plus whether each "was $X" claim actually beats what the product
+    usually sells for, by the same rule the price-history graph uses."""
     checks = rows(db.execute("""SELECT * FROM coles_catalogue_history WHERE coles_id=?
         ORDER BY checked_at, id""", (coles_id,)))
-    prices = [c["price"] for c in checks if c["price"] is not None]
-    typical = median(prices) if prices else None
+    typical, dates = usual_price(checks)
     for check in checks:
-        claimed_special = check["was_price"] is not None and check["price"] is not None and check["was_price"] > check["price"]
-        check["fake_special"] = bool(claimed_special and typical is not None
-            and abs(check["price"] - typical) <= typical * .05 + 1e-9)
-    return {"typical_price": typical, "history": checks}
+        check["special_verdict"] = special_verdict(check, typical)
+        check["fake_special"] = check["special_verdict"] == "not_cheaper"
+    return {"typical_price": typical, "history_dates": dates,
+            "enough_history": typical is not None, "history": checks}
