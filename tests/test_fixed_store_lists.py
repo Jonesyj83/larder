@@ -92,7 +92,7 @@ class FixedStoreLists(MemoryDB):
         plain = (root/'app/templates/shopping_lists.html').read_text()
         self.assertIn('moveItem(i, {store: link.store})', order)
         self.assertNotIn('New shopping list name', order)
-        self.assertIn('x-model.number="list_id"', plain)
+        self.assertIn('@click="list_id = list.id; selectList()"', plain)
         self.assertIn('selectedList()?.store', plain)
 
     def test_legacy_retailer_list_is_not_promoted_to_order(self):

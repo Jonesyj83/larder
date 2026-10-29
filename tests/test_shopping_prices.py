@@ -348,6 +348,91 @@ const api = async (path, options) => {
 })().catch(e => {console.error(e); process.exit(1);});
 ''')
 
+    def test_aisle_ticks_move_to_got_without_reloading(self):
+        template = (ROOT / 'app/templates/shopping_lists.html').read_text()
+        self.assertIn('x-show="loaded && !items.length"', template)
+        self.assertIn('x-for="i in todo"', template)
+        self.assertIn('x-for="i in got"', template)
+        self.assertLess(template.index('x-for="i in todo"'), template.index('x-for="i in got"'))
+        self.run_logic('shopping_lists.html', r'''
+const num = n => String(n);
+const localStorage = {getItem: () => null, setItem: () => {}};
+const toasts = [];
+const toast = message => toasts.push(message);
+const oops = e => toasts.push('error: ' + e.message);
+const calls = [];
+let failNext = false;
+let resolveLists;
+const api = async (path, options) => {
+  calls.push([path, options && options.method]);
+  if (path === '/api/shopping/lists?kind=plain') {
+    if (resolveLists) return new Promise(resolve => { const go = resolveLists; resolveLists = null; go(() => resolve([{id:1, name:'Home', item_count:3}])); });
+    return [{id:1, name:'Home', item_count:3}, {id:2, name:'Woolworths', store:'woolworths', item_count:1}];
+  }
+  if (path === '/api/shopping?list_id=1') return [
+    {id:1, label:'Milk', product_id:5, amount:2, unit:'l', done:0},
+    {id:2, label:'Birthday card', name:'Birthday card', amount:1, done:0},
+    {id:3, label:'Eggs', product_id:6, amount:12, done:0},
+  ];
+  if (failNext && options) { failNext = false; throw Error('offline'); }
+  return {ok:true};
+};
+(async () => {
+  // nothing is shown as empty until the first fetch has come back
+  let release;
+  resolveLists = go => { release = go; };
+  const page = shoppingPage();
+  const loading = page.load();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(page.loaded, false);
+  release();
+  await loading;
+  assert.equal(page.loaded, true);
+
+  await page.load();
+  assert.equal(page.list_id, 1);
+  assert.equal(page.progressText, '0 of 3');
+  assert.equal(page.finishLabel, 'Nothing ticked yet');
+  assert.equal(page.amountText(page.items[0]), '2 l');
+  assert.equal(page.canRename(), true);
+  page.list_id = 2;
+  assert.equal(page.canRename(), false);
+  assert.equal(page.canDelete(), false);
+  page.list_id = 1;
+
+  const before = calls.length;
+  const milk = page.items[0], card = page.items[1];
+  await page.toggle(milk);
+  assert.deepEqual(page.todo.map(i => i.label), ['Birthday card', 'Eggs']);
+  assert.deepEqual(page.got.map(i => i.label), ['Milk']);
+  assert.equal(page.progressText, '1 of 3');
+  assert.equal(page.progress, 33);
+  assert.equal(page.countFor(page.lists[0]), 2);
+  // one request for the one row, and no list reload behind it
+  assert.deepEqual(calls.slice(before), [['/api/shopping/1?list_id=1', 'PUT']]);
+
+  // a failed tick goes back where it was
+  failNext = true;
+  await page.toggle(card);
+  assert.equal(card.done, false);
+  assert.equal(page.progressText, '1 of 3');
+  assert.ok(toasts.includes('error: offline'));
+
+  await page.toggle(card);
+  assert.equal(page.finishLabel, 'Add 1 to kitchen');
+  await page.step(milk, 1);
+  assert.equal(milk.amount, 3);
+  assert.ok(!calls.slice(before).some(([path]) => path.startsWith('/api/shopping/lists') || path === '/api/shopping?list_id=1'));
+
+  const finishing = calls.length;
+  await page.finish();
+  assert.deepEqual(calls.slice(finishing), [['/api/shopping/1/bought?list_id=1', 'POST'], ['/api/shopping/done?list_id=1', 'DELETE']]);
+  assert.deepEqual(page.items.map(i => i.label), ['Eggs']);
+  assert.equal(toasts.at(-1), '1 thing added to the kitchen');
+  assert.equal(page.progressText, '0 of 1');
+})().catch(e => {console.error(e); process.exit(1);});
+''')
+
     def test_stock_context_with_legacy_rows(self):
         from app import db as database
         from app.routes import shopping
@@ -538,8 +623,11 @@ const api = async (path, options) => {
         template = (ROOT / 'app/templates/shopping_lists.html').read_text()
         for absent in ('store-chip', 'pricing', 'historyChart', 'openPicker', 'unit_id', 'makeProduct'):
             self.assertNotIn(absent, template)
-        for present in ('Got it', 'qty-stepper', 'type="checkbox"', 'newList()', 'renameList()', 'deleteList()'):
+        for present in ('class="aisle-tick"', 'qty-stepper', 'newList()', 'renameList()', 'deleteList()', 'finish()'):
             self.assertIn(present, template)
+        # one way to tick a thing off: tap the row, no separate checkbox or button
+        for absent in ('type="checkbox"', 'Got it', '<select', 'The checkbox just ticks'):
+            self.assertNotIn(absent, template)
         order = (ROOT / 'app/templates/shopping.html').read_text()
         self.assertNotIn('list-switcher', order)
         self.assertNotIn('Got it', order)

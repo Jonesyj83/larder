@@ -122,7 +122,7 @@ PAGES = {
     "/expiring": ("expiring.html", "Use by"),
     "/scan": ("scan.html", "Scan"),
     "/products": ("products.html", "Products"),
-    "/lists": ("shopping_lists.html", "Shopping lists"),
+    "/lists": ("shopping_lists.html", "Shop"),
     "/shopping": ("shopping.html", "Order list"),
     "/specials": ("specials.html", "Specials"),
     "/manage": ("manage.html", "Locations & units"),
