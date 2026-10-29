@@ -38,7 +38,9 @@ window.USER_PREFS = {date_format: {{ (user.date_format | default('DD/MM/YYYY')) 
 <main id="main"{% if user %} class="with-tabs"{% endif %}>
 {% block content %}{% endblock %}
 </main>
-<div x-data x-cloak x-show="$store.toast.msg" class="toast" :class="$store.toast.bad && 'bad'"
-     x-text="$store.toast.msg" @click="$store.toast.msg = ''"></div>
+<div x-data role="status" aria-live="polite">
+  <div x-cloak x-show="$store.toast.msg" class="toast" :class="$store.toast.bad && 'bad'"
+       x-text="$store.toast.msg" @click="$store.toast.msg = ''"></div>
+</div>
 </body>
 </html>

@@ -29,11 +29,11 @@
   </div>
 
   <template x-if="form">
-    <div class="modal-bg" @click.self="form = null">
-      <div class="modal">
-        <b x-text="form.id ? 'Edit product' : 'New product'"></b>
+    <div class="modal-bg" @click.self="dismissForm()">
+      <div class="modal" role="dialog" aria-modal="true" aria-labelledby="product-editor-title" x-init="$nextTick(() => focusFirst($el))">
+        <b id="product-editor-title" x-text="form.id ? 'Edit product' : 'New product'"></b>
         <form @submit.prevent="save()">
-          <label class="field">Name<input x-model="form.name" required x-init="$el.focus()"></label>
+          <label class="field">Name<input x-model="form.name" required data-first></label>
           <div class="grid2">
             <div>
               <label class="field">Default location<select x-model="form.location_id">
@@ -124,7 +124,7 @@
 function productsPage() {
   return {
     products: [], units: [], locations: [], q: '', form: null, busy: false, loaded: false,
-    historyChart: null, editRequest: 0,
+    historyChart: null, editRequest: 0, formOpened: '',
     async init() {
       [this.units, this.locations] = await Promise.all([api('/api/units'), api('/api/locations')]);
       await this.load();
@@ -157,17 +157,21 @@ function productsPage() {
         this.form = { id: null, name: '', location_id: '', unit_id: piece.id, purchase_unit_id: '',
                       purchase_factor: 1, shelf_life_kind: 'best_by', default_days: '',
                       notes: '', barcodes: '', picture_url: '' };
+        this.formOpened = snapshot(this.body());
         return;
       }
       const full = await api('/api/products/' + p.id);
       if (request !== this.editRequest) return;
       this.form = { ...full, location_id: full.location_id || '', purchase_unit_id: full.purchase_unit_id || '',
                     default_days: full.default_days ?? '', barcodes: full.barcodes.map(b => b.code).join('\n') };
+      this.formOpened = snapshot(this.body());
       try {
         const history = await api('/api/pricing/products/' + p.id + '/history');
         if (request === this.editRequest && this.form?.id === p.id) this.historyChart = this.buildHistoryChart(history);
       } catch (e) { /* Product editing remains available when history cannot load. */ }
     },
+    // A picture saves as soon as it is chosen, so only the fields count as a draft.
+    dismissForm() { if (discardDraft(snapshot(this.body()), this.formOpened)) this.form = null; },
     drawHistory, buildHistoryChart,
     body() {
       const f = this.form;

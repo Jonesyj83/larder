@@ -167,7 +167,7 @@ main { max-width: 1240px; margin: 0 auto; padding: var(--space-6) var(--space-6)
   .tab { flex-direction: column; justify-content: center; gap: 3px; min-height: var(--tabbar-h); padding: var(--space-1) 0; }
   .tab.on::after { top: -1px; bottom: auto; left: 30%; right: 30%; border-radius: 0 0 3px 3px; }
   main.with-tabs { padding-bottom: calc(var(--tabbar-h) + env(safe-area-inset-bottom) + var(--space-8)); }
-  .with-tabs ~ .toast { bottom: calc(var(--tabbar-h) + env(safe-area-inset-bottom) + var(--space-3)); }
+  .with-tabs ~ [role=status] .toast { bottom: calc(var(--tabbar-h) + env(safe-area-inset-bottom) + var(--space-3)); }
 }
 
 /* the More page: one plain list */

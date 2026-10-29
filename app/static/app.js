@@ -498,3 +498,17 @@ function storePricing(page) {
     },
   }));
 }
+
+// Editors keep a copy of what they opened with, so a stray tap on the
+// backdrop asks first instead of quietly throwing a draft away.
+function snapshot(value) {
+  return JSON.stringify(value);
+}
+function discardDraft(current, opened) {
+  return current === opened || confirm('Throw away your changes?');
+}
+
+// Dialogs put focus on the control marked data-first, or the first field.
+function focusFirst(dialog) {
+  dialog.querySelector('[data-first], input:not([type=hidden]):not([disabled]), select, textarea')?.focus();
+}

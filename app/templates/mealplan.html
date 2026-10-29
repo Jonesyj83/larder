@@ -61,9 +61,9 @@
 
   <!-- add meal -->
   <template x-if="adding">
-    <div class="modal-bg" @click.self="adding = null">
-      <form class="modal" @submit.prevent="add()">
-        <b x-text="adding.id ? 'Edit meal' : 'Add meal'"></b>
+    <div class="modal-bg" @click.self="dismissMeal()">
+      <form class="modal" role="dialog" aria-modal="true" aria-labelledby="meal-editor-title" x-init="$nextTick(() => focusFirst($el))" @submit.prevent="add()">
+        <b id="meal-editor-title" x-text="adding.id ? 'Edit meal' : 'Add meal'"></b>
         <label>Day</label>{{ date_field('adding.day', 'Meal day', true) }}
         <label>Meal</label>
         <div class="row">
@@ -90,8 +90,8 @@
   <!-- needs -->
   <template x-if="needs">
     <div class="modal-bg" @click.self="needs = null">
-      <div class="modal">
-        <b>Ingredients for this week</b>
+      <div class="modal" role="dialog" aria-modal="true" aria-labelledby="needs-title" x-init="$nextTick(() => $el.querySelector('button')?.focus())">
+        <b id="needs-title">Ingredients for this week</b>
         <p class="muted small" x-show="!needs.items.length && !needs.unmapped.length && !needs.problems.length">No ingredient needs recorded this week.</p>
         <template x-for="m in needs.unmapped" :key="m.id">
           <div class="notice card small"><span x-text="formatDate(m.day) + ' ' + m.slot + ': ' + m.note + ' — no ingredients linked; needs cannot be calculated.'"></span>
@@ -129,7 +129,7 @@ function monday(iso) {
 function planPage() {
   return {
     start: monday(today()), meals: [], slots: ['breakfast', 'lunch', 'dinner', 'snack', 'dessert'],
-    busy: false, recipes: [], household: [], products: [], units: [], batches: [], useBatchId: '', adding: null, needs: null,
+    busy: false, recipes: [], household: [], products: [], units: [], batches: [], useBatchId: '', adding: null, addingOpened: '', needs: null,
     meId: {{ user.id }},
 
     async init() {
@@ -161,6 +161,7 @@ function planPage() {
       this.adding = { request_id: saveRequestId(), day, slot: 'dinner', recipe_id: '', note: '', eaters: [this.meId], servings: null, ingredients: [] };
       this.useBatchId = '';
       this.calcServings();
+      this.addingOpened = snapshot(this.adding);
     },
     async openEdit(m) {
       const draft = {request_id: saveRequestId(), ...m, recipe_id: m.simple_meal ? '' : (m.recipe_id || ''), eaters: [], ingredients: []};
@@ -171,7 +172,9 @@ function planPage() {
         } catch (e) { return oops(e); }
       }
       this.adding = draft;
+      this.addingOpened = snapshot(draft);
     },
+    dismissMeal() { if (discardDraft(snapshot(this.adding), this.addingOpened)) this.adding = null; },
     async findForMeal(m) { await this.openEdit(m); },
     async findUnmapped(m) {
       this.needs = null;

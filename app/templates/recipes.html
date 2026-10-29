@@ -102,8 +102,8 @@
       <!-- cook it -->
       <template x-if="cookOpen">
         <div class="modal-bg" @click.self="cookOpen = false">
-          <form class="modal" @submit.prevent="doCook()">
-            <b>Cooked it</b>
+          <form class="modal" role="dialog" aria-modal="true" aria-labelledby="cook-title" x-init="$nextTick(() => focusFirst($el))" @submit.prevent="doCook()">
+            <b id="cook-title">Cooked it</b>
             <p class="small muted">Takes the ingredients for {{ '' }}<span x-text="num(servings)"></span> servings out of stock.</p>
             <label class="field">Any portions left over?<input type="number" step="any" min="0" x-model.number="cook.leftover" placeholder="0"></label>
             <p class="small muted" x-show="cook.leftover > 0" x-cloak>Worked out from the servings above against your portion size - change it if that's not right tonight.</p>
@@ -123,8 +123,8 @@
 
       <template x-if="planOpen">
         <div class="modal-bg" @click.self="planOpen = false">
-          <form class="modal" @submit.prevent="addToPlan()">
-            <b>Add to meal plan</b>
+          <form class="modal" role="dialog" aria-modal="true" aria-labelledby="plan-title" x-init="$nextTick(() => focusFirst($el))" @submit.prevent="addToPlan()">
+            <b id="plan-title">Add to meal plan</b>
             <div class="grid2">
               <div><label>Day</label>{{ date_field('plan.day', 'Date', true) }}</div>
               <div>
@@ -146,11 +146,11 @@
 
   <!-- editor -->
   <template x-if="form">
-    <div class="modal-bg" @click.self="form = null">
-      <form class="modal" @submit.prevent="save()">
-        <b x-text="form.id ? 'Edit recipe' : 'New recipe'"></b>
+    <div class="modal-bg" @click.self="dismissForm()">
+      <form class="modal" role="dialog" aria-modal="true" aria-labelledby="recipe-editor-title" x-init="$nextTick(() => focusFirst($el))" @submit.prevent="save()">
+        <b id="recipe-editor-title" x-text="form.id ? 'Edit recipe' : 'New recipe'"></b>
         <div class="grid2">
-          <div><label class="field">Name<input x-model="form.name" required></label></div>
+          <div><label class="field">Name<input x-model="form.name" required data-first></label></div>
           <div><label class="field">Servings<input type="number" step="any" min="0.25" x-model.number="form.servings" required></label></div>
         </div>
         <label>Ingredients</label><p class="warn small" x-show="form.reviewing">Proposed recipe: review amounts and units. Unknown units require correction. Saving adds no stock or shopping.</p>
@@ -200,7 +200,7 @@ function instructionSteps(text) {
 function recipesPage() {
   return {
     recipes: [], products: [], units: [], locations: [], loaded: false, filter: 'all',
-    current: null, servings: null, form: null, busy: false,
+    current: null, servings: null, form: null, formOpened: '', busy: false,
     slots: ['breakfast', 'lunch', 'dinner', 'snack', 'dessert'],
     planOpen: false, plan: { day: today(), slot: 'dinner', servings: null },
     cookOpen: false, cook: { leftover: '', location_id: '' },
@@ -252,7 +252,9 @@ function recipesPage() {
         this.form = { request_id: saveRequestId(), id: r.id, name: r.name, servings: r.servings, instructions: r.instructions,
           ingredients: r.ingredients.map(i => ({ product_id: i.product_id, amount: i.amount, unit_id: i.unit_id || i.stock_unit_id, note: i.note })) };
       }
+      this.formOpened = snapshot(this.form);
     },
+    dismissForm() { if (discardDraft(snapshot(this.form), this.formOpened)) this.form = null; },
     async save() {
       if (this.busy) return;
       this.busy = true;

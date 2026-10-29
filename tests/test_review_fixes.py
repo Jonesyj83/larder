@@ -118,6 +118,91 @@ page.showToday();
 assert.equal(scrolled.length, 1);
 """)
 
+    def test_editors_and_dialogs_announce_themselves_and_take_focus(self):
+        dialogs = {
+            '_stock_modal.html': 'stock-modal-title',
+            'products.html': 'product-editor-title',
+            'recipes.html': 'recipe-editor-title',
+            'mealplan.html': 'meal-editor-title',
+        }
+        for page, title in dialogs.items():
+            html = template(page)
+            opening = next(line for line in html.splitlines() if 'aria-labelledby="%s"' % title in line)
+            self.assertIn('role="dialog"', opening, page)
+            self.assertIn('aria-modal="true"', opening, page)
+            self.assertIn('focusFirst($el)', opening, page)
+            self.assertIn('id="%s"' % title, html, page)
+        cook = next(line for line in template('recipes.html').splitlines() if 'aria-labelledby="cook-title"' in line)
+        self.assertIn('role="dialog"', cook)
+        self.assertIn('focusFirst($el)', cook)
+        # the first meaningful field, not the Purchase/Consume tabs above it
+        self.assertIn('x-model.number="amount" required data-first', template('_stock_modal.html'))
+        base = template('base.html')
+        toast = base.split('role="status"')[1].split('</div>\n</div>')[0]
+        self.assertIn('class="toast"', toast)
+        self.run_js("""
+const focused = [];
+const node = name => ({name, focus() { focused.push(name); }});
+""" + '//' + APP_JS.split('// Editors keep a copy')[1] + """
+focusFirst({querySelector: selector => selector.startsWith('[data-first]') ? node('amount') : null});
+assert.deepEqual(focused, ['amount']);
+""")
+
+    def test_a_stray_backdrop_tap_does_not_lose_an_edited_draft(self):
+        for page, close in (('recipes.html', 'dismissForm()'), ('products.html', 'dismissForm()'), ('mealplan.html', 'dismissMeal()')):
+            self.assertIn('@click.self="%s"' % close, template(page), page)
+        helpers = 'function selectIngredient' + APP_JS.split('function selectIngredient')[1]
+        prelude = """
+const window = {};
+let answer = false, asked = 0;
+const confirm = () => { asked++; return answer; };
+const api = async () => ({});
+const today = () => '2026-10-12', addDays = (iso, n) => iso, oops = e => { throw e; }, toast = () => {};
+""" + helpers
+        self.run_js(prelude + script('recipes.html') + """
+const page = recipesPage();
+page.edit(null);
+page.dismissForm();
+assert.equal(page.form, null);
+assert.equal(asked, 0);
+page.edit(null);
+page.form.name = 'Lamb shanks';
+page.dismissForm();
+assert.equal(asked, 1);
+assert.equal(page.form.name, 'Lamb shanks');
+answer = true;
+page.dismissForm();
+assert.equal(page.form, null);
+""")
+        self.run_js(prelude + script('mealplan.html').replace('{{ user.id }}', '1') + """
+const page = planPage();
+page.household = [{id: 1, factor: 1}];
+page.openAdd('2026-10-13');
+page.dismissMeal();
+assert.equal(page.adding, null);
+page.openAdd('2026-10-13');
+page.adding.note = 'Leftovers';
+page.dismissMeal();
+assert.equal(page.adding.note, 'Leftovers');
+assert.equal(asked, 1);
+""")
+        self.run_js(prelude + script('products.html') + """
+(async () => {
+  const page = productsPage();
+  page.units = [{id: 1, name: 'piece'}];
+  await page.edit(null);
+  // a new picture saves straight away, so it is not a draft to lose
+  page.form.picture = 'new.jpg';
+  page.dismissForm();
+  assert.equal(page.form, null);
+  await page.edit(null);
+  page.form.notes = 'The good one';
+  page.dismissForm();
+  assert.equal(page.form.notes, 'The good one');
+  assert.equal(asked, 1);
+})().catch(e => { console.error(e); process.exit(1); });
+""")
+
 
 if __name__ == '__main__':
     unittest.main()

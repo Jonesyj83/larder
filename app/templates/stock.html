@@ -197,8 +197,8 @@
 
   <template x-if="adding">
     <div class="modal-bg" @click.self="adding = false">
-      <div class="modal">
-        <b>Add stock</b>
+      <div class="modal" role="dialog" aria-modal="true" aria-labelledby="add-stock-title">
+        <b id="add-stock-title">Add stock</b>
         <label class="field">Product<input aria-label="Find a product to add stock" placeholder="Search products" x-model="pq" @input.debounce.200ms="searchProducts()" x-init="$el.focus()"></label>
         <template x-for="p in found" :key="p.id">
           <div class="clickable list-item"  @click="adding = false; $dispatch('stock-modal', {product_id: p.id, mode: 'purchase'})">

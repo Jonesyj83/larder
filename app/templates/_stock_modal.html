@@ -3,11 +3,11 @@
 <div x-data="stockModal()" @stock-modal.window="open($event.detail)">
   <template x-if="show">
     <div class="modal-bg" @click.self="show = false" @keydown.escape.window="show = false">
-      <div class="modal">
+      <div class="modal" role="dialog" aria-modal="true" aria-labelledby="stock-modal-title" x-init="$nextTick(() => focusFirst($el))">
         <div class="row">
           <img x-show="p.picture" :src="pic(p.picture)" class="thumb">
           <div class="grow">
-            <b x-text="p.name"></b>
+            <b id="stock-modal-title" x-text="p.name"></b>
             <div class="muted small" x-text="'In stock: ' + qty(p.in_stock, p.unit, p.unit_plural)"></div>
           </div>
         </div>
@@ -18,7 +18,7 @@
         <form @submit.prevent="save()">
           <div class="grid2">
             <div>
-              <label class="field">Amount<input type="number" step="any" min="0" x-model.number="amount" required></label>
+              <label class="field">Amount<input type="number" step="any" min="0" x-model.number="amount" required data-first></label>
             </div>
             <div>
               <label class="field">Unit<select x-model.number="unit_id">
