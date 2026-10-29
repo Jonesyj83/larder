@@ -1,4 +1,5 @@
 {% from '_date_field.html' import date_field %}
+{% from '_icons.html' import icon %}
 {% extends "base.html" %}
 {% block content %}
 <div x-data="recipesPage()">
@@ -18,20 +19,16 @@
     </div>
     <p class="muted" x-show="loaded && !recipes.length" x-cloak>No recipes yet.</p>
     <p class="muted" x-show="loaded && recipes.length && !shown().length" x-cloak>No saved recipes match that filter.</p>
-    <div class="recipe-grid">
+    <div class="recipe-list">
       <template x-for="r in shown()" :key="r.id">
-        <a class="recipe-card" :class="r.can_make ? 'ready' : (r.missing_count >= 5 ? 'missing-many' : '')" :href="BASE + '/recipes?id=' + r.id" @click.prevent="open(r.id)">
-          <div class="recipe-thumb" :class="{empty: !r.picture}">
-            <img x-show="r.picture" :src="pic(r.picture)" alt="">
-          </div>
-          <b x-text="r.name"></b>
-          <div class="small muted" x-text="num(r.servings) + ' servings, ' + r.ingredient_count + ' ingredients'"></div>
-          <div class="space-top-small row">
-            <span class="stars small" x-text="stars(r.rating)" x-show="r.rating"></span>
-            <span class="grow"></span>
-            <span x-show="r.can_make" class="ok small">can make it</span>
-            <span x-show="!r.can_make && r.ingredient_count" class="warn small" x-text="r.missing_count + ' missing'"></span>
-          </div>
+        <a class="recipe-row" :href="BASE + '/recipes?id=' + r.id" @click.prevent="open(r.id)">
+          <template x-if="r.picture"><img class="recipe-photo" :src="pic(r.picture)" alt=""></template>
+          <span class="recipe-text">
+            <b x-text="r.name"></b>
+            <span class="muted"><span x-text="num(r.servings) + ' servings · ' + r.ingredient_count + ' ingredients'"></span><span class="stars" x-show="r.rating" x-text="' · ' + stars(r.rating)"></span></span>
+          </span>
+          <span class="recipe-state ok" x-show="r.can_make">can make</span>
+          <span class="recipe-state" x-show="!r.can_make && r.ingredient_count" x-text="r.missing_count + ' missing'"></span>
         </a>
       </template>
     </div>
@@ -43,11 +40,20 @@
       <p><a href="{{ base_path }}/recipes" @click.prevent="close()">&larr; all recipes</a></p>
       <div class="card recipe-detail">
         <div class="recipe-banner" x-show="current.picture"><img :src="pic(current.picture)" alt=""></div>
-        <div class="row">
+        <div class="row recipe-title">
           <h2 class="no-margin grow" x-text="current.name"></h2>
+          <details class="overflow" @click.outside="$el.open = false" @keydown.escape.stop="$el.open = false; $el.querySelector('summary').focus()">
+            <summary aria-label="Recipe options" title="Recipe options">{{ icon('more') }}</summary>
+            <div class="overflow-menu">
+              <button type="button" @click="$el.closest('details').open = false; edit(current)">Edit recipe</button>
+              <button type="button" class="danger" @click="$el.closest('details').open = false; remove()">Delete recipe</button>
+            </div>
+          </details>
+        </div>
+        <p class="no-margin">
           <span x-show="current.can_make" class="ok">You've got everything</span>
           <span x-show="!current.can_make && current.ingredients.length" class="warn" x-text="current.missing_count + ' missing'"></span>
-        </div>
+        </p>
         <div class="space-block-small row">
           <span class="muted small">Rate it</span>
           <template x-for="n in [1,2,3,4,5]" :key="n">
@@ -76,13 +82,10 @@
             </tr>
           </template>
         </table>
-        <div class="space-top row">
-          <button x-show="!current.can_make" @click="toShopping()">Put missing on the Order list</button>
+        <div class="space-top row recipe-actions">
           <button class="primary" @click="cookOpen = true; cook.leftover = Math.max(0, Math.round((servings - portionFactor()) * 100) / 100) || ''; cook.location_id = ''">Cooked it (take from stock)</button>
-          <button @click="planOpen = true">Add to meal plan</button>
-          <span class="grow"></span>
-          <button @click="edit(current)">Edit</button>
-          <button class="danger" @click="remove()">Delete</button>
+          <button x-show="!current.can_make" @click="toShopping()">Put missing on the Order list</button>
+          <button class="quiet" @click="planOpen = true">Add to meal plan</button>
         </div>
       </div>
       <div class="card">

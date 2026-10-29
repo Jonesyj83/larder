@@ -18,9 +18,10 @@
 
   <div class="week">
     <template x-for="d in dayList()" :key="d">
-      <div class="day" :class="d == today() && 'today'">
+      <div class="day" :class="[d == today() ? 'today' : '', meals.some(m => m.day === d) ? '' : 'is-empty']">
         <div class="row">
           <b class="grow small" x-text="dayName(d)"></b>
+          <span class="muted small day-empty-note" x-show="!meals.some(m => m.day === d)">nothing planned</span>
           <button class="small" @click="openAdd(d)" :aria-label="'Add meal for ' + dayName(d)">+</button>
         </div>
         <p class="empty-state" x-show="!meals.some(m => m.day === d)">Nothing planned yet</p>
@@ -133,7 +134,13 @@ function planPage() {
 
     async init() {
       [this.recipes, this.household, this.products, this.units, this.batches] = await Promise.all([api('/api/recipes/makeable'), api('/api/household'), api('/api/products'), api('/api/units'), api('/api/cooked-batches')]);
-      this.load();
+      await this.load();
+      this.$nextTick(() => this.showToday());
+    },
+    // On a phone the days stack, so bring today to the top instead of leaving it to be found.
+    showToday() {
+      if (!window.matchMedia('(max-width: 800px)').matches) return;
+      this.$el.querySelector('.week .day.today')?.scrollIntoView({block: 'start'});
     },
     async load() {
       try {

@@ -79,6 +79,45 @@ const preferences = () => ({});
 })().catch(e => { console.error(e); process.exit(1); });
 """)
 
+    def test_recipes_are_text_rows_and_delete_is_kept_apart(self):
+        html = template('recipes.html')
+        listing = html.split('<div class="recipe-list">')[1].split('</div>')[0]
+        self.assertIn('class="recipe-row"', listing)
+        # a photo only when there is one, never an empty strip
+        self.assertIn('<template x-if="r.picture"><img class="recipe-photo"', listing)
+        self.assertIn('<span class="recipe-state ok" x-show="r.can_make">can make</span>', listing)
+        for gone in ('recipe-card', 'recipe-thumb', 'recipe-grid'):
+            self.assertNotIn(gone, html)
+            self.assertNotIn('.' + gone, (ROOT / 'app/static/style.css').read_text())
+        actions = html.split('class="space-top row recipe-actions">')[1].split('</div>')[0]
+        self.assertTrue(actions.strip().startswith('<button class="primary"'))
+        self.assertNotIn('remove()', actions)
+        self.assertNotIn('edit(current)', actions)
+        menu = html.split('<summary aria-label="Recipe options"')[1].split('</details>')[0]
+        self.assertLess(menu.index('edit(current)'), menu.index('class="danger"'))
+        self.assertIn('remove()', menu)
+
+    def test_meal_plan_folds_empty_days_and_finds_today(self):
+        html = template('mealplan.html')
+        self.assertIn("meals.some(m => m.day === d) ? '' : 'is-empty'", html)
+        css = (ROOT / 'app/static/style.css').read_text()
+        phone = css.split('@media (max-width: 800px) {')[1].split('\n}')[0]
+        self.assertIn('.week .day.is-empty .empty-state { display: none; }', phone)
+        self.run_js("""
+let narrow = true;
+const window = {matchMedia: () => ({matches: narrow})};
+const scrolled = [];
+const today = () => '2026-10-12', addDays = (iso, n) => iso, saveRequestId = () => 'r';
+""" + script('mealplan.html').replace('{{ user.id }}', '1') + """
+const page = planPage();
+page.$el = {querySelector: selector => selector === '.week .day.today' ? {scrollIntoView: options => scrolled.push(options)} : null};
+page.showToday();
+assert.deepEqual(scrolled, [{block: 'start'}]);
+narrow = false;
+page.showToday();
+assert.equal(scrolled.length, 1);
+""")
+
 
 if __name__ == '__main__':
     unittest.main()
