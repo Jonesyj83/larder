@@ -6,44 +6,33 @@
     <h1>Order list</h1>
   </div>
 
-  <p class="muted small" x-show="quantityHint" x-cloak>
-    <span x-text="quantityHint ? 'You usually get ' + quantityHint.typical_amount + ' ' + (quantityHint.typical_unit || '') + ' of ' + quantityHint.label : ''"></span>
-    <button type="button" class="small" @click="acceptQuantityHint()">Use usual quantity</button>
-  </p>
-  <section class="summary-strip order-summary" aria-label="List summary" x-show="items.length">
-    <div class="summary-metric">
-      <span class="label">Cheapest available mix</span>
-      <span class="value" x-text="splitCount ? money(estimatedTotal) : '—'"></span>
-      <span class="delta">Buying each item at its cheapest available store</span>
-      <span class="delta" x-text="splitCount + '/' + items.length + ' items priced'"></span>
-    </div>
-    <div class="summary-metric">
-      <span class="label">Items</span>
-      <span class="value"><span x-text="items.length"></span> <small x-text="'· ' + doneCount + ' ticked off'"></small></span>
-      <span class="delta" x-text="matchedCount + '/' + items.length + ' matched to a store'"></span>
-    </div>
-    <div class="retailer-totals">
-      <template x-for="store in storeTotals" :key="store.store">
-        <div class="summary-metric retailer-total">
-          <span class="label" x-text="storeName(store.store)"></span>
-          <span class="value" x-text="store.count ? money(store.total) : '—'"></span>
-          <span class="delta" x-text="store.count + '/' + items.length + ' items priced'"></span>
-          <span class="delta" x-show="!store.enabled" x-text="store.available ? 'Disabled' : 'Unavailable'"></span>
-        </div>
+  <section class="price-hero" aria-label="What it comes to" x-show="items.length">
+    <span class="hero-total" x-text="splitCount ? money(splitTotal) : '—'"></span>
+    <p class="hero-coverage" x-text="coverageText"></p>
+    <p class="hero-saving" :class="splitSavings > 0.004 && 'is-saving'" x-show="savingText" x-text="savingText"></p>
+    <ol class="store-ranking" aria-label="Each store on its own" x-show="storeRanking.length">
+      <template x-for="store in storeRanking" :key="store.store">
+        <li :data-store="store.store"><span class="store-name" x-text="storeName(store.store)"></span> <b x-text="money(store.total)"></b><span x-show="store.count < splitCount" x-text="' for ' + store.count"></span></li>
       </template>
-    </div>
-    <p class="comparison-note muted small" x-text="comparisonText"></p>
+    </ol>
   </section>
 
   <form class="add-bar" @submit.prevent="add()">
-    <input class="grow" aria-label="Generic item to order" placeholder="Add a generic item (e.g. water 24 bottles)" x-model="text" autocomplete="off" maxlength="200">
+    <input class="grow" aria-label="Item to order" placeholder="Add something to order (e.g. water 24 bottles)" x-model="text" list="order-products" autocomplete="off" maxlength="200">
     <span class="divider"></span>
     <input class="qty-mini" type="number" step="any" min="0.000001" aria-label="Quantity" x-model.number="amount" required>
-    <button class="primary" type="submit">Add</button>
+    <button type="submit" :disabled="adding">Add</button>
+    <datalist id="order-products">
+      <template x-for="p in products" :key="p.id"><option :value="p.name"></option></template>
+    </datalist>
   </form>
+  <p class="muted small quantity-hint" x-show="quantityHint" x-cloak>
+    <span x-text="quantityHint ? 'You usually get ' + quantityHint.typical_amount + ' ' + (quantityHint.typical_unit || '') + ' of ' + quantityHint.label : ''"></span>
+    <button type="button" class="small" @click="acceptQuantityHint()">Use usual quantity</button>
+  </p>
 
   <section class="list-surface">
-    <div class="state-block" x-show="!items.length">
+    <div class="state-block" x-show="loaded && !items.length">
       <h3>This list is empty</h3>
       <p>Add something above to start the list.</p>
     </div>
@@ -61,7 +50,35 @@
           <span class="pill" x-show="!i.product_id">not a product</span>
           <span class="shop-meta" x-show="i.note" x-text="i.note"></span>
         </div>
-        <div class="store-chips" :title="i.pricingError">
+        <div class="best-cell">
+          <button type="button" class="best-price" x-show="i.product_id" :data-store="bestLink(i)?.store || ''"
+                  :aria-expanded="i.compareOpen ? 'true' : 'false'" :aria-label="bestLabel(i)" @click="i.compareOpen = !i.compareOpen">
+            <span class="best-amount" x-text="bestLink(i) ? offerPrice(bestLink(i)) : (i.pricingLoaded || i.pricingError ? 'No price yet' : '…')"></span>
+            <span class="best-store" x-text="bestLink(i) ? storeName(bestLink(i).store) + (otherPrices(i) ? ' · +' + otherPrices(i) : '') : 'Find it'"></span>
+          </button>
+        </div>
+        <div class="qty-col">
+          <div class="qty-stepper">
+            <button type="button" aria-label="Decrease quantity" @click="step(i, -1)">–</button>
+            <input type="number" min="0.000001" step="any" :aria-label="'Quantity for ' + i.label" x-model.number="i.amount" @change="updateAmount(i)">
+            <button type="button" aria-label="Increase quantity" @click="step(i, 1)">+</button>
+          </div>
+        </div>
+        <div class="shop-actions">
+          <div class="move-control">
+            <button class="small" @click="openMove(i)">Add to list</button>
+            <div class="store-picker move-picker" x-show="i.moveOpen" @click.outside="i.moveOpen = false" x-cloak @keydown.escape.window="i.moveOpen = false">
+              <span class="muted small" x-show="!priceLinks(i).length">Match a store product before moving this to a shop list.</span>
+              <template x-for="link in priceLinks(i)" :key="link.store">
+                <button type="button" class="small picker-result" @click="moveItem(i, {store: link.store})" x-text="[storeName(link.store), productTitle(link.store_name), offerSize(link), offerPrice(link)].filter(Boolean).join(' · ')"></button>
+              </template>
+            </div>
+          </div>
+          <button class="icon-btn" x-show="!i.product_id" @click="makeProduct(i)" :aria-label="'Make ' + i.label + ' a product and add it to stock'" title="Make a product and add to stock">{{ icon('plus') }}</button>
+          <button class="icon-btn danger-btn" :aria-label="'Remove ' + i.label" @click="remove(i)" title="Remove from list">{{ icon('close') }}</button>
+        </div>
+        <div class="shop-compare" x-show="i.compareOpen" x-cloak>
+          <div class="store-chips" :title="i.pricingError">
           <template x-for="store in enabledStores" :key="store.store">
             <div class="store-chip-cell">
               <button type="button" class="store-chip" :data-store="store.store"
@@ -116,35 +133,11 @@
             </div>
           </template>
           <span class="shop-meta" x-show="!enabledStores.length">No stores enabled</span>
-        </div>
-        <div class="shop-trend">
-          <button type="button" class="history-trigger" x-show="i.historyChart" :aria-label="'Expand price history for ' + i.label" @click="openHistory(i, $el)">
-          <svg class="price-history-chart" viewBox="0 0 560 210" role="img" :aria-label="'Price history for ' + i.label" x-effect="drawHistory($el, i.historyChart)"></svg>
-          </button>
-          <span class="trend-label muted" x-show="!i.historyChart" x-text="i.pricingError || 'No price history yet'"></span>
-          <span class="trend-label muted small" x-show="i.historyChart?.note" x-text="i.historyChart?.note"></span>
-        </div>
-        <div class="qty-col">
-          <div class="qty-stepper">
-            <button type="button" aria-label="Decrease quantity" @click="step(i, -1)">–</button>
-            <input type="number" min="0.000001" step="any" :aria-label="'Quantity for ' + i.label" x-model.number="i.amount" @change="updateAmount(i)">
-            <button type="button" aria-label="Increase quantity" @click="step(i, 1)">+</button>
           </div>
-        </div>
-        <div class="shop-actions">
-          <div class="move-control">
-            <button class="small" @click="openMove(i)">Add to list</button>
-            <div class="store-picker move-picker" x-show="i.moveOpen" @click.outside="i.moveOpen = false" x-cloak @keydown.escape.window="i.moveOpen = false">
-              <div x-show="!i.moveStore">
-                <span class="muted small" x-show="!priceLinks(i).length">Match a store product before moving this to a shop list.</span>
-                <template x-for="link in priceLinks(i)" :key="link.store">
-                  <button type="button" class="small picker-result" @click="moveItem(i, {store: link.store})" x-text="[storeName(link.store), productTitle(link.store_name), offerSize(link), offerPrice(link)].filter(Boolean).join(' · ')"></button>
-                </template>
-              </div>
-            </div>
-          </div>
-          <button class="icon-btn" x-show="!i.product_id" @click="makeProduct(i)" :aria-label="'Make ' + i.label + ' a product and add it to stock'" title="Make a product and add to stock">{{ icon('plus') }}</button>
-          <button class="icon-btn danger-btn" :aria-label="'Remove ' + i.label" @click="remove(i)" title="Remove from list">{{ icon('close') }}</button>
+          <p class="compare-foot">
+            <button type="button" class="link-head" x-show="i.historyChart" @click="openHistory(i, $el)">Price history</button>
+            <span class="muted small" x-show="!i.historyChart" x-text="i.pricingError || 'No price history yet'"></span>
+          </p>
         </div>
       </div>
     </template>
@@ -193,93 +186,37 @@ function shoppingPage() {
       const link = this.storeLink(i, store);
       return link ? (link.is_substitute ? 'Similar' : 'Matched') : '';
     },
-    suggestions: [], suggestionsOpen: false, suggestionVersion: 0,
-    liveSuggestions: [], suggestionStore: '', suggestionMessage: '', suggestionCache: {},
-    liveSearchCount: 0, lastLiveSearch: 0, liveSearchBusy: false, suggestionTimer: null, adding: false,
-    dismissSuggestions() {
-      ++this.suggestionVersion; clearTimeout(this.suggestionTimer); this.suggestionsOpen = false;
-    },
-    resetSuggestions() {
-      ++this.suggestionVersion;
-      clearTimeout(this.suggestionTimer);
-      this.suggestions = []; this.liveSuggestions = []; this.suggestionMessage = ''; this.suggestionsOpen = false;
-    },
-    async suggestProducts() {
-      const query = this.text.trim(), version = ++this.suggestionVersion;
-      clearTimeout(this.suggestionTimer);
-      if (!query) { this.resetSuggestions(); return; }
-      try {
-        const products = await api('/api/products?q=' + encodeURIComponent(query));
-        if (version !== this.suggestionVersion || query !== this.text.trim()) return;
-        this.suggestions = products.sort((a, b) => Number(b.name.toLowerCase().startsWith(query.toLowerCase())) - Number(a.name.toLowerCase().startsWith(query.toLowerCase())));
-        this.suggestionsOpen = !!products.length;
-        if (products.length < 3 && query.length >= 2) {
-          this.suggestionTimer = setTimeout(() => this.suggestStore(query, version), Math.max(300, 3000 - (Date.now() - this.lastLiveSearch)));
-        }
-      } catch (e) { if (version === this.suggestionVersion) this.suggestionsOpen = false; }
-    },
-    async suggestStore(query, version) {
-      if (version !== this.suggestionVersion || query !== this.text.trim()) return;
-      const stores = this.enabledStores;
-      if (!stores.length) return;
-      if (this.liveSearchBusy) {
-        this.suggestionTimer = setTimeout(() => this.suggestStore(query, version), 500); return;
-      }
-      if (this.liveSearchCount >= 5) {
-        this.suggestionMessage = 'Search limit reached. Add the item and use its store search to match it.';
-        this.suggestionsOpen = true; return;
-      }
-      this.liveSearchCount++; this.lastLiveSearch = Date.now(); this.liveSearchBusy = true;
-      this.suggestionMessage = 'Searching ' + stores.map(s => this.storeName(s.store)).join(', ') + '…'; this.suggestionsOpen = true;
-      try {
-        const results = await Promise.all(stores.map(async store => {
-          const key = store.store + ':' + query.toLowerCase();
-          if (!this.suggestionCache[key]) {
-            try { this.suggestionCache[key] = (await api('/api/pricing/search?store=' + store.store + '&q=' + encodeURIComponent(query))).slice(0, 8); }
-            catch (e) { this.suggestionCache[key] = []; }
-          }
-          return this.suggestionCache[key].map(c => ({...c, store: store.store}));
-        }));
-        if (version !== this.suggestionVersion || query !== this.text.trim()) return;
-        this.liveSuggestions = results.flat();
-        this.suggestionMessage = this.liveSuggestions.length ? '' : 'No store matches. You can still add this item.';
-        this.suggestionsOpen = true;
-      } finally { this.liveSearchBusy = false; }
-    },
-    lists: [], list_id: null, loadVersion: 0, stores: [], items: [], products: [], text: '', amount: 1,
+    list_id: null, loadVersion: 0, loaded: false, stores: [], items: [], products: [], text: '', amount: 1, adding: false,
     async init() {
       this.products = await api('/api/products');
       await this.load();
     },
     scoped(path = '') { return '/api/shopping' + path + '?list_id=' + this.list_id; },
-    openMove(i) {
-      if (i.moveOpen) { i.moveOpen = false; return; }
-      i.moveStore = null;
-      i.moveOpen = true;
+    prepare(i) {
+      return {...i, links: [], pricingLoaded: false, pricingError: '', historyChart: null, picker: null, moveOpen: false, compareOpen: false};
     },
+    openMove(i) { i.moveOpen = !i.moveOpen; },
     async moveItem(i, body) {
       try {
         await api(this.scoped('/' + i.id + '/move'), {method: 'POST', body});
-        await this.load();
+        this.items = this.items.filter(x => x !== i);
       } catch (e) { oops(e); }
     },
     async load() {
+      const version = ++this.loadVersion;
       try {
-        const version = ++this.loadVersion;
         const lists = await api('/api/shopping/lists');
         if (version !== this.loadVersion) return;
-        this.lists = lists;
         this.list_id = lists.find(l => l.kind === 'order').id;
         const items = await api(this.scoped());
         if (version !== this.loadVersion) return;
-        this.items = items.map(i => ({...i, links: [], pricingLoaded: false, pricingError: '', historyChart: null, picker: null, moveOpen: false, newListName: ''}));
+        this.items = items.map(i => this.prepare(i));
         this.loadPrices(this.items);
       } catch (e) { oops(e); }
+      finally { if (version === this.loadVersion) this.loaded = true; }
     },
-    // ---- Summary strip: derived entirely from items/prices already loaded above ----
+    // ---- The total at the top: derived entirely from items/prices already loaded above ----
     get pricedItems() { return this.items.filter(i => i.product_id); },
-    get doneCount() { return this.items.filter(i => i.done).length; },
-    get matchedCount() { return this.pricedItems.filter(i => this.priceLinks(i).length).length; },
     itemCost(i, link) {
       return link ? this.offerCost(i, link) : null;
     },
@@ -291,7 +228,6 @@ function shoppingPage() {
       }
       return total;
     },
-    get estimatedTotal() { return this.splitTotal; },
     get splitCount() {
       return this.pricedItems.filter(i => this.priceLinks(i).some(l => this.itemCost(i, l) != null)).length;
     },
@@ -303,6 +239,11 @@ function shoppingPage() {
           total: costs.reduce((sum, cost) => sum + cost, 0), count: costs.length};
       });
     },
+    // Stores pricing the most items first, then the cheaper of those.
+    get storeRanking() {
+      return this.storeTotals.filter(t => t.enabled && t.count)
+        .sort((a, b) => (b.count - a.count) || (a.total - b.total));
+    },
     get bestSingleStore() {
       // Each store's priced items are a subset of the mix's priced items.
       // Equal nonzero coverage therefore means exactly the same items.
@@ -310,49 +251,81 @@ function shoppingPage() {
       return this.storeTotals.filter(t => t.count === this.splitCount)
         .sort((a, b) => a.total - b.total)[0] || null;
     },
+    // The enabled store the household has bought from most lately.
+    get usualStore() {
+      return this.enabledStores.filter(s => s.bought > 0).sort((a, b) => b.bought - a.bought)[0]?.store || null;
+    },
+    // The saving is measured against the usual store when it prices the same
+    // items as the mix, otherwise against the cheapest store that does.
+    get compareStore() {
+      if (!this.splitCount) return null;
+      return this.storeTotals.find(t => t.store === this.usualStore && t.count === this.splitCount) || this.bestSingleStore;
+    },
     get splitSavings() {
-      return this.bestSingleStore ? Math.max(0, this.bestSingleStore.total - this.splitTotal) : 0;
+      return this.compareStore ? Math.max(0, this.compareStore.total - this.splitTotal) : 0;
     },
-    get comparisonText() {
-      const best = this.bestSingleStore;
-      if (!best) return 'A fair single-store comparison is not available yet.';
-      const coverage = ' for the same ' + this.splitCount + '/' + this.items.length + ' items priced';
+    get coverageText() {
+      return 'cheapest mix · ' + this.splitCount + ' of ' + this.items.length + ' priced';
+    },
+    get savingText() {
+      const store = this.compareStore;
+      if (!store) return '';
+      const name = this.storeName(store.store) + (store.store === this.usualStore ? ', where you usually shop' : '');
       return this.splitSavings > 0.004
-        ? 'Mix saves ' + this.money(this.splitSavings) + ' vs ' + this.storeName(best.store) + coverage + '.'
-        : 'No extra savings from mixing stores vs ' + this.storeName(best.store) + coverage + '.';
+        ? this.money(this.splitSavings) + ' less than getting it all at ' + name
+        : 'Same as getting it all at ' + name;
     },
+    // ---- One row: the cheapest price up front, every store a tap away ----
+    bestLink(i) {
+      let best = null, low = Infinity;
+      for (const link of this.priceLinks(i)) {
+        const cost = this.offerCost({...i, amount: i.amount ?? 1}, link);
+        if (cost != null && cost < low) { best = link; low = cost; }
+      }
+      return best;
+    },
+    otherPrices(i) {
+      const best = this.bestLink(i);
+      return this.priceLinks(i).filter(l => l !== best && this.offerCost({...i, amount: i.amount ?? 1}, l) != null).length;
+    },
+    bestLabel(i) {
+      const best = this.bestLink(i);
+      const lead = best ? 'Cheapest at ' + this.storeName(best.store) + ', ' + this.offerPrice(best) : 'No price yet for ' + i.label;
+      return lead + '. ' + (i.compareOpen ? 'Hide' : 'Show') + ' every store';
+    },
+    // ---- Changes: each one sends its own request and only touches its own row.
+    // The list is fetched again only when that request fails. ----
     step(i, delta) {
-      const next = Math.max(1, (Number(i.amount) || 0) + delta);
-      i.amount = next;
+      i.amount = Math.max(1, (Number(i.amount) || 0) + delta);
       this.updateAmount(i);
     },
     async updateAmount(i) {
-      try {
-        await api(this.scoped('/' + i.id), {method: 'PUT', body: {amount: i.amount}});
-        await this.load();
-      } catch (e) { oops(e); await this.load(); }
+      try { await api(this.scoped('/' + i.id), {method: 'PUT', body: {amount: i.amount}}); }
+      catch (e) { oops(e); await this.load(); }
     },
-    async add(selected = null, candidate = null) {
+    async add() {
       const name = this.text.trim();
       if (!name || this.adding) return;
-      const p = selected || this.products.find(x => x.name.toLowerCase() == name.toLowerCase());
+      const p = this.products.find(x => x.name.toLowerCase() == name.toLowerCase());
       const body = { amount: this.amount || 1 };
       if (p) body.product_id = p.id; else body.name = name;
-      if (candidate) {
-        body.name = name;
-        body.store_match = this.matchBody(candidate.store, candidate);
-      }
       this.adding = true;
       try {
         const item = await api(this.scoped(), { method: 'POST', body });
         if (item.product_id && !this.products.some(p => p.id === item.product_id)) this.products.push({id: item.product_id, name: item.label});
-        this.text = ''; this.amount = 1; this.resetSuggestions(); this.liveSearchCount = 0;
+        this.text = ''; this.amount = 1;
         this.quantityHint = item.typical_amount != null ? item : null;
-        await this.load();
-        // Prices for a brand-new item are matched in the background, not
-        // held up in the add itself -- check back shortly once that's had
-        // a moment to land, instead of making the add wait on it.
-        if (item.product_id) setTimeout(() => this.load(), 4000);
+        // Adding the same product again bumps the row already there.
+        const index = this.items.findIndex(x => x.id === item.id);
+        if (index >= 0) this.items[index].amount = item.amount;
+        else this.items.push(this.prepare(item));
+        const row = this.items.find(x => x.id === item.id);
+        if (row.product_id && index < 0) {
+          this.loadPrices([row]);
+          // Store matches for a new product are found in the background
+          // after the add; look again once they have had a moment to land.
+          setTimeout(() => this.loadPrice(row), 4000);
+        }
       } catch (e) { oops(e); } finally { this.adding = false; }
     },
     async acceptQuantityHint() {
@@ -360,30 +333,36 @@ function shoppingPage() {
       if (!hint) return;
       try {
         await api(this.scoped('/' + hint.id), {method: 'PUT', body: {amount: hint.typical_amount, unit_id: hint.typical_unit_id}});
+        const row = this.items.find(x => x.id === hint.id);
+        if (row) Object.assign(row, {amount: hint.typical_amount, unit_id: hint.typical_unit_id, unit: hint.typical_unit});
         this.quantityHint = null;
-        await this.load();
       } catch (e) { oops(e); }
     },
     async toggle(i) {
-      try {
-        await api(this.scoped('/' + i.id), { method: 'PUT', body: { done: !i.done } });
-        this.load();
-      } catch (e) { oops(e); }
+      const done = !i.done;
+      i.done = done;
+      try { await api(this.scoped('/' + i.id), { method: 'PUT', body: { done } }); }
+      catch (e) { i.done = !done; oops(e); await this.load(); }
     },
     async makeProduct(i) {
       if (!confirm('Create ' + i.label + ' as a product and add ' + i.amount + (i.unit ? ' ' + i.unit : '') + ' to stock?')) return;
       try {
         await api(this.scoped('/' + i.id + '/make-product'), {method: 'POST', body: {}});
       } catch (e) { oops(e); return; }
+      this.items = this.items.filter(x => x !== i);
       toast(i.label + ' is now in stock');
       try { this.products = await api('/api/products'); } catch (e) {}
-      this.load();
     },
     async remove(i) {
-      try { await api(this.scoped('/' + i.id), { method: 'DELETE' }); this.load(); } catch (e) { oops(e); }
+      this.items = this.items.filter(x => x !== i);
+      try { await api(this.scoped('/' + i.id), { method: 'DELETE' }); }
+      catch (e) { oops(e); await this.load(); }
     },
     async clearDone() {
-      try { await api(this.scoped('/done'), { method: 'DELETE' }); this.load(); } catch (e) { oops(e); }
+      try {
+        await api(this.scoped('/done'), { method: 'DELETE' });
+        this.items = this.items.filter(i => !i.done);
+      } catch (e) { oops(e); await this.load(); }
     },
   });
 }

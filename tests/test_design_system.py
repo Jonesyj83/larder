@@ -94,7 +94,11 @@ class DesignSystem(unittest.TestCase):
         for signal in ('accent', 'warn', 'ok', 'bad'):
             self.assertNotIn(token(signal).lower(), colours.values(), signal)
         for store in stores:
-            self.assertIn(f'.store-chip[data-store="{store}"] {{ --sc: var(--store-{store}); }}', CSS)
+            colour = [body for _, selector, body in rules(CSS) if f'.store-chip[data-store="{store}"]' in selector]
+            self.assertEqual(colour, [f'--sc: var(--store-{store});'], store)
+            # the cheapest price in each order row and the store ranking share it
+            self.assertTrue(any(f'.best-price[data-store="{store}"]' in selector and f'--store-{store}' in body
+                                for _, selector, body in rules(CSS)), store)
         chart = (ROOT / 'app/static/app.js').read_text()
         palette = re.search(r'const historyStoreColours = \{([^}]*)\}', chart).group(1)
         for store in stores:

@@ -53,8 +53,13 @@ def check_product(db, product_id, status=404):
 def list_stores(db=Depends(get_db)):
     passes = pricing.last_full_passes(db)
     settings = rows(db.execute("SELECT * FROM store_settings ORDER BY store"))
+    # How often each store was shopped lately, so the order list can measure
+    # its saving against the store the household actually uses.
+    bought = {r["store"]: r["n"] for r in db.execute("""SELECT store, COUNT(*) AS n FROM order_history
+        WHERE store IS NOT NULL AND created_at >= datetime('now', '-180 days') GROUP BY store""")}
     for setting in settings:
         setting.update(passes.get(setting["store"], {}))
+        setting["bought"] = bought.get(setting["store"], 0)
     return settings
 
 

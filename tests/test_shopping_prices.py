@@ -26,7 +26,9 @@ class ShoppingPrices(unittest.TestCase):
         self.assertIn('@submit.prevent="searchMatches(i)"', template)
         self.assertIn('@click="pickMatch(i, store.store, candidate)"', template)
         self.assertIn('x-for="store in enabledStores"', template)
-        self.assertIn('x-effect="drawHistory($el, i.historyChart)"', template)
+        # the trend lives in the history modal now, not a small chart in every row
+        self.assertNotIn('x-effect="drawHistory($el, i.historyChart)"', template)
+        self.assertIn('@click="openHistory(i, $el)">Price history</button>', template)
         self.run_logic('shopping.html', r'''
 const calls = [];
 const oops = e => { throw e; };
@@ -164,38 +166,39 @@ assert.equal(calls.length, 0);
         self.assertIn("'is-matched'", tile)
         self.assertIn('style.css?v=24', (ROOT / 'app/templates/base.html').read_text())
 
-    def test_order_price_grid_is_capped_left_aligned_and_fluid(self):
+    def test_order_rows_lead_with_the_cheapest_price(self):
         css = (ROOT / 'app/static/style.css').read_text()
-        grid = re.search(r'(?m)^\.store-chips \{([^}]+)\}', css).group(1)
-        self.assertIn('grid-template-columns: repeat(2, minmax(0, 1fr))', grid)
-        order = re.search(r'(?m)^\.shopping-page \.store-chips \{([^}]+)\}', css).group(1)
-        for declaration in ('width: 100%', 'max-width: 300px', 'min-width: 0', 'justify-self: start'):
-            self.assertIn(declaration, order)
+        template = (ROOT / 'app/templates/shopping.html').read_text()
+        row = re.search(r'(?m)^\.shop-row \{([^}]+)\}', css).group(1)
+        self.assertIn('"check name best qty actions" "compare compare compare compare compare"', row)
+        self.assertIn('grid-template-areas: "check name best" ". qty actions" "compare compare compare"', css)
         self.assertIn('.shopping-page .store-chips .store-picker { left: 0; right: 0; min-width: 0;', css)
-        # Enlarging Order history must not change Stock's shared sparkline.
+        # every store's price sits behind the cheapest one, one tap away
+        best = template.index('class="best-price"')
+        compare = template.index('class="shop-compare" x-show="i.compareOpen"')
+        self.assertLess(best, compare)
+        self.assertLess(compare, template.index('class="store-chips"'))
+        self.assertIn('@click="i.compareOpen = !i.compareOpen"', template)
+        for gone in ('shop-trend', 'viewBox="0 0 560 210"', 'summary-strip', 'retailer-total'):
+            self.assertNotIn(gone, template)
+        # the small trend in an open kitchen row is unchanged
         shared = re.search(r'(?m)^\.shop-trend svg \{([^}]+)\}', css).group(1)
         self.assertIn('max-height: 44px', shared)
-        chart_rule = re.search(r'(?m)^\.shopping-page \.shop-trend svg \{([^}]+)\}', css)
-        assert chart_rule is not None
-        order_chart = chart_rule.group(1)
-        self.assertIn('height: auto', order_chart)
-        self.assertIn('max-height: 84px', order_chart)
-        history_rule = re.search(r'(?m)^\.shopping-page \.shop-trend \.history-trigger \{([^}]+)\}', css)
-        assert history_rule is not None
-        self.assertIn('width: 220px', history_rule.group(1))
-        template = (ROOT / 'app/templates/shopping.html').read_text()
-        self.assertIn('viewBox="0 0 560 210"', template)
-        self.assertIn('@click="openHistory(i, $el)"', template)
-        desktop_rule = re.search(r'@media \(min-width: 1151px\) \{.*?grid-template-columns: ([^;]+);', css, re.S)
-        assert desktop_rule is not None
-        desktop = desktop_rule.group(1)
-        self.assertIn('minmax(260px, 300px)', desktop)
-        self.assertIn('minmax(220px, 1.5fr)', desktop)
-        tablet_rule = re.search(r'@media \(min-width: 741px\) and \(max-width: 1150px\) \{.*?grid-template-columns: ([^;]+);', css, re.S)
-        assert tablet_rule is not None
-        self.assertTrue(tablet_rule.group(1).endswith('220px'))
-        self.assertIn('"check name qty" "chips chips trend" "actions actions actions"', css)
-        self.assertIn('"check name qty" "chips chips chips" "trend trend trend" "actions actions actions"', css)
+        self.assertNotIn('.shopping-page .shop-trend', css)
+        self.run_logic('shopping.html', r'''
+const page = shoppingPage();
+page.stores = ['aldi','coles','iga','woolworths'].map(store => ({store, enabled:1}));
+const item = {id:1, product_id:1, label:'Milk', amount:2, compareOpen:false, links:[
+  {store:'aldi', latest_check:{price:3.1}}, {store:'coles', latest_check:{price:2.9}},
+  {store:'iga', latest_check:{price:null}}, {store:'woolworths', stale:true, last_seen_at:'2026-09-01', latest_check:{price:1}}]};
+assert.equal(page.bestLink(item).store, 'coles');
+assert.equal(page.otherPrices(item), 1);
+assert.equal(page.bestLabel(item), 'Cheapest at Coles, $2.90. Show every store');
+item.compareOpen = true;
+assert.match(page.bestLabel(item), /Hide every store$/);
+assert.equal(page.bestLink({label:'Loose', links:[]}), null);
+assert.equal(page.bestLabel({label:'Loose', links:[]}), 'No price yet for Loose. Show every store');
+''')
 
     def test_history_chart_uses_stable_store_colours_and_distinguishes_overlaps(self):
         self.run_logic('shopping.html', r'''
@@ -524,8 +527,9 @@ assert.equal(page.itemCost({amount:2}, onions), 4.98);
 
     def test_retailer_totals_and_fair_mix_savings(self):
         template = (ROOT / 'app/templates/shopping.html').read_text()
-        self.assertIn('x-for="store in storeTotals"', template)
-        self.assertIn('Buying each item at its cheapest available store', template)
+        self.assertIn('x-for="store in storeRanking"', template)
+        self.assertIn('x-text="coverageText"', template)
+        self.assertIn("x-text=\"splitCount ? money(splitTotal) : '—'\"", template)
         self.run_logic('shopping.html', r'''
 const page = shoppingPage();
 const stores = ['aldi', 'coles', 'iga', 'woolworths'];
@@ -538,7 +542,9 @@ assert.deepEqual(page.storeTotals.map(t => [t.store, t.total, t.count]),
 assert.equal(page.splitTotal, 3);
 assert.equal(page.splitCount, 2);
 assert.equal(page.splitSavings, 4);
-assert.match(page.comparisonText, /Mix saves \$4.00.*same 2\/2 items priced/);
+assert.equal(page.savingText, '$4.00 less than getting it all at Aldi');
+assert.equal(page.coverageText, 'cheapest mix · 2 of 2 priced');
+assert.deepEqual(page.storeRanking.map(t => t.store), ['aldi', 'coles', 'woolworths', 'iga']);
 // A cheaper partial store must not become the comparison basket.
 page.items[1].links[0].latest_check.price = null;
 assert.equal(page.storeTotals[0].total, 2);
@@ -547,19 +553,22 @@ assert.equal(page.bestSingleStore.store, 'coles');
 assert.equal(page.splitSavings, 4);
 page.items.push({id:3, product_id:3, amount:1, links:[]});
 assert.equal(page.splitSavings, 4);
-assert.match(page.comparisonText, /same 2\/3 items priced/);
+assert.equal(page.coverageText, 'cheapest mix · 2 of 3 priced');
+// partly priced stores rank after the ones that price everything
+assert.deepEqual(page.storeRanking.map(t => [t.store, t.count]), [['coles',2], ['woolworths',2], ['iga',2], ['aldi',1]]);
 // Different subsets of equal size do not cover the mix.
 page.items = [item(1, 1, [1,null,null,null]), item(2, 1, [null,2,null,null])];
 assert.equal(page.splitCount, 2);
 assert.equal(page.bestSingleStore, null);
 assert.equal(page.splitSavings, 0);
-assert.match(page.comparisonText, /fair single-store comparison is not available/);
+assert.equal(page.savingText, '');
 // Missing free-text and unpriced rows remain visible in coverage.
 page.items = [item(1, 1, [0,2,null,null]), item(2, 1, [null,null,null,null]), {id:3,amount:1}];
 assert.equal(page.splitCount, 1);
 assert.equal(page.splitTotal, 0);
 assert.equal(page.splitSavings, 0);
-assert.match(page.comparisonText, /No extra savings.*same 1\/3 items priced/);
+assert.equal(page.savingText, 'Same as getting it all at Aldi');
+assert.equal(page.coverageText, 'cheapest mix · 1 of 3 priced');
 page.stores[0].enabled = 0;
 page.stores.pop();
 assert.equal(page.storeTotals.length, 4);
@@ -652,48 +661,30 @@ const api = async (path, options) => {
 })().catch(e => {console.error(e); process.exit(1);});
 ''')
 
-    def test_live_suggestions_and_store_choice(self):
+    def test_order_add_field_offers_household_products(self):
+        template = (ROOT / 'app/templates/shopping.html').read_text()
+        self.assertIn('list="order-products"', template)
+        self.assertIn('<datalist id="order-products">', template)
+        for gone in ('suggestStore', 'liveSuggestions', 'suggestionCache', 'liveSearchCount', 'moveStore', 'newListName'):
+            self.assertNotIn(gone, template)
         self.run_logic('shopping.html', r'''
 const oops = e => {throw e;};
 const calls = [];
-const api = async (path, options) => {
-  calls.push([path, options]);
-  if (path.includes('/pricing/search')) {
-    const store = new URL(path, 'http://x').searchParams.get('store');
-    return [{store_item_id: store + '-42', name: 'Salt', size: '500g', price: 2}];
-  }
-  return [];
-};
+const api = async (path, options) => { calls.push([path, options]); return {id:9, product_id:3, label:'Salt', amount:1}; };
 (async () => {
   const page = shoppingPage();
-  page.stores = [{store:'coles',enabled:1},{store:'woolworths',enabled:1}];
+  page.list_id = 1;
+  page.products = [{id:3, name:'Salt'}];
   page.text = 'salt';
-  await page.suggestStore('salt', 0);
-  assert.equal(calls.length, 2);
-  assert.ok(calls.some(c => c[0].includes('store=woolworths')));
-  assert.ok(calls.some(c => c[0].includes('store=coles')));
-  assert.equal(page.liveSuggestions.length, 2);
-  assert.ok(page.liveSuggestions.some(c => c.store === 'coles'));
-  assert.ok(page.liveSuggestions.some(c => c.store === 'woolworths'));
-  await page.suggestStore('salt', 0);
-  assert.equal(calls.length, 2);
-  page.resetSuggestions();
-  await page.suggestStore('salt', 0);
-  assert.equal(page.liveSuggestions.length, 0);
-  page.liveSearchCount = 5;
-  page.text = 'saffron';
-  await page.suggestStore('saffron', page.suggestionVersion);
-  assert.equal(calls.length, 2);
-  assert.ok(page.suggestionMessage.includes('limit'));
-  page.liveSearchCount = 0;
-  page.stores[1].enabled = 0;
-  await page.suggestStore('saffron', page.suggestionVersion);
-  assert.equal(calls.length, 3);
-  assert.ok(calls[2][0].includes('store=coles'));
-  const item = {links:[{store:'coles'}, {store:'woolworths'}]};
+  page.loadPrices = async () => {};
+  page.loadPrice = async () => {};
+  await page.add();
+  assert.deepEqual(calls[0][1].body, {amount:1, product_id:3});
+  const item = {links:[]};
   page.openMove(item);
-  assert.equal(item.moveStore, null);
   assert.equal(item.moveOpen, true);
+  page.openMove(item);
+  assert.equal(item.moveOpen, false);
 })().catch(e => {console.error(e); process.exit(1);});
 ''')
 
@@ -709,13 +700,130 @@ const api = async (path, options) => {
 (async () => {
   const page = shoppingPage();
   page.list_id = 1; page.text = 'Water'; page.amount = 3;
-  page.load = async () => {};
+  page.load = async () => { throw Error('no reload expected'); };
+  page.loadPrices = async () => {};
+  page.loadPrice = async () => {};
   await page.add();
   assert.equal(calls.length, 1);
   assert.equal(calls[0][1].body.amount, 3);
   assert.equal(page.quantityHint.typical_amount, 24);
+  assert.deepEqual(page.items.map(i => [i.id, i.amount]), [[4, 3]]);
   await page.acceptQuantityHint();
   assert.deepEqual(calls[1], ['/api/shopping/4?list_id=1', {method:'PUT', body:{amount:24, unit_id:1}}]);
   assert.equal(page.quantityHint, null);
+  assert.deepEqual([page.items[0].amount, page.items[0].unit], [24, 'bottle']);
 })().catch(e => {console.error(e); process.exit(1);});
 ''')
+
+    def test_order_taps_change_one_row_without_reloading(self):
+        self.run_logic('shopping.html', r'''
+const toasts = [];
+const oops = e => toasts.push(e.message);
+const toast = message => toasts.push(message);
+const confirm = () => true;
+const calls = [];
+let fail = false;
+const api = async (path, options) => {
+  calls.push([path, options?.method || 'GET']);
+  if (path === '/api/shopping/lists') return [{id:1, kind:'order'}];
+  if (path === '/api/shopping?list_id=1') return [
+    {id:1, product_id:10, label:'Milk', amount:1, done:0},
+    {id:2, product_id:11, label:'Bread', amount:1, done:0},
+    {id:3, label:'Candles', amount:1, done:0},
+  ];
+  if (path === '/api/pricing/stores') return [{store:'coles', enabled:1}];
+  if (path.endsWith('/history')) return {stores:[], purchases:[]};
+  if (path.startsWith('/api/pricing/products/')) return [{store:'coles', latest_check:{price:2}}];
+  if (path === '/api/products') return [];
+  if (fail) { fail = false; throw Error('offline'); }
+  return {ok:true};
+};
+(async () => {
+  const page = shoppingPage();
+  await page.load();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(page.splitTotal, 4);
+  const settled = calls.length;
+  const [milk, bread, candles] = page.items;
+
+  await page.toggle(milk);
+  assert.equal(milk.done, true);
+  await page.step(bread, 1);
+  assert.equal(bread.amount, 2);
+  assert.equal(page.splitTotal, 6);
+  bread.amount = 5; await page.updateAmount(bread);
+  await page.clearDone();
+  assert.deepEqual(page.items.map(i => i.label), ['Bread', 'Candles']);
+  await page.makeProduct(candles);
+  assert.deepEqual(page.items.map(i => i.label), ['Bread']);
+  await page.moveItem(bread, {store:'coles'});
+  assert.deepEqual(page.items, []);
+
+  // one request per tap, each for its own row; nothing fetched again and
+  // no price blanks out while it happens
+  assert.deepEqual(calls.slice(settled), [
+    ['/api/shopping/1?list_id=1', 'PUT'],
+    ['/api/shopping/2?list_id=1', 'PUT'],
+    ['/api/shopping/2?list_id=1', 'PUT'],
+    ['/api/shopping/done?list_id=1', 'DELETE'],
+    ['/api/shopping/3/make-product?list_id=1', 'POST'],
+    ['/api/products', 'GET'],
+    ['/api/shopping/2/move?list_id=1', 'POST'],
+  ]);
+
+  // a failed tap puts that row back and then fetches the list once
+  await page.load();
+  await new Promise(resolve => setImmediate(resolve));
+  const before = calls.length;
+  fail = true;
+  await page.toggle(page.items[0]);
+  assert.equal(toasts.at(-1), 'offline');
+  assert.equal(calls.slice(before).filter(([path]) => path === '/api/shopping?list_id=1').length, 1);
+  assert.equal(page.items[0].done, 0);
+  fail = true;
+  const removed = page.items[1];
+  await page.remove(removed);
+  assert.ok(page.items.some(i => i.id === removed.id));
+})().catch(e => {console.error(e); process.exit(1);});
+''')
+
+    def test_order_hero_from_the_compact_fixture(self):
+        fixture = json.loads((ROOT / 'tests/fixtures/compact_order_tiles.json').read_text())
+        self.run_logic('shopping.html', "const fixture = " + json.dumps(fixture) + r'''
+const page = shoppingPage();
+page.stores = ['aldi', 'coles', 'iga', 'woolworths'].map(store => ({store, enabled:1}));
+page.items = fixture;
+assert.equal(page.money(page.splitTotal), '$6.49');
+assert.equal(page.coverageText, 'cheapest mix · 2 of 2 priced');
+assert.deepEqual(page.storeRanking.map(t => [t.store, page.money(t.total), t.count]),
+  [['coles', '$11.49', 2], ['aldi', '$18.99', 2], ['iga', '$4.00', 1], ['woolworths', '$10.99', 1]]);
+// nobody has shopped yet: the saving is against the cheapest full basket
+assert.equal(page.usualStore, null);
+assert.equal(page.savingText, '$5.00 less than getting it all at Coles');
+// the household mostly shops at Aldi, which prices the same two things
+page.stores.find(s => s.store === 'aldi').bought = 9;
+page.stores.find(s => s.store === 'coles').bought = 2;
+assert.equal(page.usualStore, 'aldi');
+assert.equal(page.savingText, '$12.50 less than getting it all at Aldi, where you usually shop');
+// a usual store that can't price the whole mix isn't a fair comparison
+page.stores.find(s => s.store === 'woolworths').bought = 20;
+assert.equal(page.usualStore, 'woolworths');
+assert.equal(page.savingText, '$5.00 less than getting it all at Coles');
+''')
+
+    def test_stores_report_how_often_each_was_shopped(self):
+        from app import db as database
+        from app.routes import pricing
+        db = sqlite3.connect(':memory:')
+        self.addCleanup(db.close)
+        db.row_factory = sqlite3.Row
+        db.executescript(database.SCHEMA)
+        db.executescript("""
+            INSERT INTO units(id,name) VALUES(1,'piece');
+            INSERT INTO products(id,name,unit_id) VALUES(1,'Milk',1);
+            INSERT INTO store_settings(store,enabled) VALUES('aldi',1),('coles',1);
+            INSERT INTO order_history(product_id,amount,store) VALUES(1,1,'aldi'),(1,1,'aldi'),(1,1,'coles'),(1,1,NULL);
+            INSERT INTO order_history(product_id,amount,store,created_at) VALUES(1,1,'coles',datetime('now','-400 days'));
+        """)
+        stores = {s['store']: s['bought'] for s in pricing.list_stores(db=db)}
+        self.assertEqual(stores, {'aldi': 2, 'coles': 1})

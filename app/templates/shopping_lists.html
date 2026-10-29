@@ -45,7 +45,7 @@
     <input class="grow" aria-label="Item to add" placeholder="Add an item — try “milk”, “pasta sauce”, “paper towel”…" x-model="text" list="product-names" autocomplete="off">
     <span class="divider"></span>
     <input class="qty-mini" type="number" step="any" min="0.000001" aria-label="Amount" x-model.number="amount" required>
-    <button class="primary" type="submit">Add</button>
+    <button type="submit">Add</button>
     <datalist id="product-names">
       <template x-for="p in products" :key="p.id"><option :value="p.name"></option></template>
     </datalist>

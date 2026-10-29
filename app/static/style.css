@@ -433,21 +433,22 @@ ol.instructions { margin: 0; padding-left: var(--space-6); }
 .history-trigger:hover:not(:disabled) { background: transparent; }
 .history-modal { max-width: 1040px; max-height: 90vh; overflow-y: auto; }
 
-/* ---------- order list ---------- */
+/* ---------- order list (compare prices) ----------
+   One number leads: what the list comes to buying each thing where it is
+   cheapest. Each row shows only its cheapest price; every store's price is
+   one tap behind it. */
 
 .shopping-page .page-head { justify-content: space-between; }
 
-.summary-strip { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--space-4); padding: var(--space-5) var(--space-6); margin-bottom: var(--space-5); background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-panel); }
-.summary-metric { display: flex; flex-direction: column; gap: var(--space-1); min-width: 0; }
-.summary-metric .label { font-size: var(--t-meta); color: var(--muted); }
-.summary-metric .value { font-size: var(--t-h1); font-weight: 800; letter-spacing: -.02em; }
-.summary-metric .value small { font-size: var(--t-body); font-weight: 600; color: var(--muted); margin-left: var(--space-1); }
-.summary-metric .delta { font-size: var(--t-meta); color: var(--muted); }
-.order-summary { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }
-.retailer-totals { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--space-4); }
-.retailer-total { padding: var(--space-4); background: var(--bg); border: 1px solid var(--rule); border-radius: var(--radius-control); }
-.retailer-total .value { font-size: var(--t-title); }
-.comparison-note { grid-column: 1 / -1; margin: 0; }
+.price-hero { margin: 0 0 var(--space-6); padding: 0 0 var(--space-5); border-bottom: 1px solid var(--line); }
+.hero-total { display: block; font-size: var(--t-hero); font-weight: 800; line-height: 1; letter-spacing: -.035em; }
+.hero-coverage { margin: var(--space-2) 0 0; color: var(--muted); }
+.hero-saving { margin: var(--space-3) 0 0; color: var(--muted); font-weight: 600; }
+.hero-saving.is-saving { color: var(--accent); font-size: var(--t-title); font-weight: 700; }
+.store-ranking { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-5); margin: var(--space-4) 0 0; padding: 0; list-style: none; color: var(--muted); }
+.store-ranking li { --sc: var(--faint); white-space: nowrap; }
+.store-ranking .store-name { color: var(--sc); font-weight: 700; }
+.store-ranking b { color: var(--text); }
 
 .add-bar { display: flex; gap: var(--space-3); align-items: center; padding: var(--space-2) var(--space-2) var(--space-2) var(--space-4); margin-bottom: var(--space-5); background: var(--input); border: 1px solid var(--control-line); border-radius: var(--radius-panel); }
 .add-bar:focus-within { border-color: var(--text); }
@@ -455,18 +456,32 @@ ol.instructions { margin: 0; padding-left: var(--space-6); }
 .add-bar input.grow { flex: 1; min-width: 0; background: transparent; border: 0; padding: var(--space-2) 0; outline: none; }
 .add-bar .qty-mini { width: 4.5rem; flex: 0 0 auto; }
 .add-bar .divider { width: 1px; height: 24px; background: var(--rule); flex-shrink: 0; }
-.add-bar button.primary { flex-shrink: 0; }
+.add-bar > button { flex-shrink: 0; font-size: var(--t-body); font-weight: 700; background: var(--raised); }
+.quantity-hint { margin-top: calc(-1 * var(--space-3)); }
 
 .shopping-page .list-surface { overflow: visible; padding: 0; }
-.shop-row { display: grid; min-height: 80px; grid-template-columns: 64px minmax(120px, 1fr) minmax(240px, 1.6fr) 120px 92px 60px; align-items: center; gap: var(--space-3); padding: var(--space-2) var(--space-3); border-bottom: 1px solid var(--rule); }
+.shop-row { display: grid; grid-template-columns: 48px minmax(0, 1fr) minmax(8rem, auto) auto auto; grid-template-areas: "check name best qty actions" "compare compare compare compare compare"; align-items: center; gap: 0 var(--space-4); min-height: 72px; padding: var(--space-2) var(--space-4); border-bottom: 1px solid var(--rule); }
 .shop-row:last-child { border-bottom: 0; }
-.shop-row.is-done { opacity: .6; }
-.shop-row.is-done .shop-name { text-decoration: line-through; }
-.shop-identity { display: flex; align-items: center; gap: var(--space-2); }
+.shop-row.is-done .shop-name, .shop-row.is-done .best-amount { text-decoration: line-through; color: var(--faint); }
+.shop-identity { grid-area: check; display: flex; align-items: center; gap: var(--space-2); }
 .shop-identity .thumb { width: 32px; height: 32px; }
-.shop-product { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
-.shop-name { font-size: var(--t-body); font-weight: 700; line-height: 1.3; }
+.shop-product { grid-area: name; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+.shop-name { font-size: var(--t-title); font-weight: 700; line-height: 1.25; }
 .shop-meta { font-size: var(--t-meta); color: var(--muted); }
+
+.best-cell { grid-area: best; justify-self: end; }
+.best-price { --sc: var(--faint); display: flex; flex-direction: column; align-items: flex-end; gap: 0; min-height: 52px; padding: var(--space-1) var(--space-3); text-align: right; border-color: transparent; }
+.best-price:hover:not(:disabled), .best-price[aria-expanded="true"] { background: var(--raised); border-color: var(--line); }
+.best-amount { font-size: var(--t-title); font-weight: 800; line-height: 1.2; white-space: nowrap; }
+.best-store { color: var(--sc); font-weight: 700; white-space: nowrap; }
+.best-price[data-store=""] .best-amount { font-size: var(--t-body); font-weight: 600; color: var(--muted); }
+.best-price[data-store="woolworths"], .store-ranking [data-store="woolworths"], .store-chip[data-store="woolworths"] { --sc: var(--store-woolworths); }
+.best-price[data-store="coles"], .store-ranking [data-store="coles"], .store-chip[data-store="coles"] { --sc: var(--store-coles); }
+.best-price[data-store="aldi"], .store-ranking [data-store="aldi"], .store-chip[data-store="aldi"] { --sc: var(--store-aldi); }
+.best-price[data-store="iga"], .store-ranking [data-store="iga"], .store-chip[data-store="iga"] { --sc: var(--store-iga); }
+
+.shop-compare { grid-area: compare; padding: var(--space-3) 0 var(--space-2); }
+.compare-foot { margin: var(--space-2) 0 0; }
 
 .store-chips { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-1); }
 .store-chip-cell { position: relative; min-width: 0; display: flex; }
@@ -478,12 +493,8 @@ ol.instructions { margin: 0; padding-left: var(--space-6); }
 .store-chip.cheapest { background: var(--raised); }
 .store-chip.cheapest .store-price { font-weight: 800; }
 .store-chip.unmatched .store-label, .store-chip.unmatched .store-price { color: var(--faint); }
-.store-chip[data-store="woolworths"] { --sc: var(--store-woolworths); }
-.store-chip[data-store="coles"] { --sc: var(--store-coles); }
-.store-chip[data-store="aldi"] { --sc: var(--store-aldi); }
-.store-chip[data-store="iga"] { --sc: var(--store-iga); }
-.shopping-page .store-chips { width: 100%; max-width: 300px; min-width: 0; justify-self: start; }
-.shopping-page .store-chip { min-width: 0; container-type: inline-size; }
+.shopping-page .store-chips { grid-template-columns: repeat(auto-fill, minmax(min(100%, 15rem), 1fr)); max-width: 64rem; }
+.shopping-page .store-chip { min-width: 0; min-height: 52px; padding: var(--space-1) var(--space-3); container-type: inline-size; }
 .shopping-page .store-chip-heading { width: 100%; white-space: nowrap; }
 .shopping-page .store-chip-heading > span { flex-shrink: 0; }
 .shopping-page .store-match-status { color: var(--muted); }
@@ -502,20 +513,18 @@ ol.instructions { margin: 0; padding-left: var(--space-6); }
 .store-picker .picker-result { display: block; width: 100%; text-align: left; margin-top: var(--space-1); }
 .match-info { overflow-wrap: anywhere; }
 
+/* the small price trend inside an open kitchen row */
 .shop-trend { min-width: 0; min-height: 40px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; }
 .shop-trend svg { width: 100%; height: auto; max-height: 44px; margin-top: 0; overflow: visible; }
 .shop-trend .trend-label { font-size: var(--t-meta); text-align: center; }
-.shopping-page .shop-trend { min-height: 84px; align-items: flex-start; }
-.shopping-page .shop-trend .history-trigger { width: 220px; max-width: 100%; }
-.shopping-page .shop-trend svg { display: block; width: 100%; height: auto; max-height: 84px; }
 
-.qty-col { display: flex; flex-direction: column; align-items: center; gap: var(--space-1); min-width: 0; }
+.qty-col { grid-area: qty; display: flex; flex-direction: column; align-items: center; gap: var(--space-1); min-width: 0; }
 .qty-stepper { display: inline-flex; align-items: center; border: 1px solid var(--control-line); border-radius: var(--radius-control); overflow: hidden; }
-.qty-stepper button { width: 36px; height: 40px; min-height: 40px; padding: 0; border: 0; border-radius: 0; font-size: var(--t-title); line-height: 1; }
-.qty-stepper input { width: 3rem; height: 40px; min-height: 40px; padding: 0; text-align: center; border: 0; border-radius: 0; appearance: textfield; }
+.qty-stepper button { width: 40px; height: 44px; min-height: 44px; padding: 0; border: 0; border-radius: 0; font-size: var(--t-title); line-height: 1; }
+.qty-stepper input { width: 3rem; height: 44px; min-height: 44px; padding: 0; text-align: center; border: 0; border-radius: 0; font-weight: 700; appearance: textfield; }
 .qty-stepper input::-webkit-inner-spin-button, .qty-stepper input::-webkit-outer-spin-button { appearance: none; margin: 0; }
 
-.shop-actions { display: flex; justify-content: flex-end; align-items: center; gap: var(--space-1); }
+.shop-actions { grid-area: actions; display: flex; justify-content: flex-end; align-items: center; gap: var(--space-1); }
 .move-control { position: relative; }
 .move-control > button { white-space: nowrap; }
 .move-picker { left: auto; right: 0; }
@@ -524,40 +533,18 @@ ol.instructions { margin: 0; padding-left: var(--space-6); }
 .list-surface .state-block h3 { color: var(--text); }
 .list-surface .state-block p { max-width: 36ch; margin: 0 auto; }
 
-@media (max-width: 1150px) {
-  .shop-row { grid-template-columns: 56px minmax(100px, 1fr) minmax(180px, 1.5fr) 80px 90px 60px; }
-}
-@media (min-width: 1151px) {
-  .shopping-page .shop-row { grid-template-columns: 56px minmax(160px, .5fr) minmax(260px, 300px) minmax(220px, 1.5fr) 92px 150px; }
-}
-@media (min-width: 741px) and (max-width: 1150px) {
-  .shopping-page .shop-row { grid-template-columns: 56px 300px 220px; grid-template-areas: "check name qty" "chips chips trend" "actions actions actions"; }
-  .shopping-page .shop-identity { grid-area: check; }
-  .shopping-page .shop-product { grid-area: name; }
-  .shopping-page .store-chips { grid-area: chips; }
-  .shopping-page .qty-col { grid-area: qty; }
-  .shopping-page .shop-trend { grid-area: trend; }
-  .shopping-page .shop-actions { grid-area: actions; }
-}
 @media (max-width: 840px) {
-  .summary-strip { grid-template-columns: repeat(2, 1fr); padding: var(--space-4); gap: var(--space-3); }
   .add-bar { flex-wrap: wrap; }
+  .add-bar input.grow { flex-basis: 100%; }
+  .add-bar .divider { display: none; }
   .add-bar .qty-mini { flex: 1; min-width: 70px; }
-  .add-bar button.primary { width: 100%; order: 10; }
-  .shop-row { grid-template-columns: 56px minmax(0, 1fr) auto; grid-template-areas: "check name qty" "chips chips chips" "trend trend actions"; row-gap: var(--space-2); }
-  .shop-identity { grid-area: check; }
-  .shop-product { grid-area: name; }
-  .store-chips { grid-area: chips; }
-  .qty-col { grid-area: qty; }
-  .shop-trend { display: flex; grid-area: trend; align-items: flex-start; }
-  .shop-actions { grid-area: actions; }
+  .shop-row { grid-template-columns: 40px minmax(0, 1fr) auto; grid-template-areas: "check name best" ". qty actions" "compare compare compare"; row-gap: var(--space-2); padding: var(--space-3); }
+  .qty-col { align-items: flex-start; }
+  .shopping-page .store-chips .store-picker { left: 0; right: 0; min-width: 0; max-width: none; }
 }
 @media (max-width: 600px) {
-  .retailer-totals { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .shopping-page .shop-row { grid-template-areas: "check name qty" "chips chips chips" "trend trend trend" "actions actions actions"; }
-  .shopping-page .store-chips { position: relative; }
   .shopping-page .store-chip-cell { position: static; }
-  .shopping-page .store-chips .store-picker { left: 0; right: 0; min-width: 0; max-width: none; box-sizing: border-box; }
+  .shopping-page .store-chips { position: relative; }
 }
 
 /* ---------- shop: the list in the aisle ----------
