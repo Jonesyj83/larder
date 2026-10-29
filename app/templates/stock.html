@@ -1,4 +1,5 @@
 {% from '_date_field.html' import date_field %}
+{% from '_icons.html' import icon %}
 {% extends "base.html" %}
 {% block content %}
 <div class="stock-page" x-data="stockPage()" x-init="load()" @stock-changed.window="load()">
@@ -7,12 +8,41 @@
     <button class="primary" @click="adding = true">Add stock</button>
   </div>
 
-  <div class="row toolbar" x-show="soonCount || overdueCount" x-cloak>
-    <span class="grow small">
-      <span class="warn" x-show="soonCount" x-text="soonCount + ' going off soon'"></span><span x-show="soonCount && overdueCount">, </span><span class="bad" x-show="overdueCount" x-text="overdueCount + ' past date'"></span>
-    </span>
-    <a class="small" href="{{ base_path }}/expiring" x-show="soonCount || overdueCount">See the use by list</a>
-  </div>
+  <section class="needs-you" aria-labelledby="needs-you-title" x-show="loaded" x-cloak>
+    <template x-if="urgent.length">
+      <div>
+        <h2 id="needs-you-title" class="needs-label">Needs you today</h2>
+        <template x-for="e in urgent.slice(0, 3)" :key="e.product_id">
+          <div class="needs-row">
+            <div class="needs-name"><b x-text="e.display_name || e.name"></b><span x-show="e.location" x-text="e.location"></span></div>
+            <span class="needs-when" :class="daysUntil(e.expires_on) < 0 ? 'bad' : 'warn'"><b x-text="dayCount(e.expires_on)[0]"></b> <span x-text="dayCount(e.expires_on)[1]"></span></span>
+            <div class="needs-actions">
+              <button type="button" class="small" @click="$dispatch('stock-modal', {product_id: e.product_id, mode: 'consume'})" :aria-label="'Use ' + (e.display_name || e.name)">Use</button>
+              <button type="button" class="small" @click="$dispatch('stock-modal', {product_id: e.product_id, mode: 'consume', spoiled: true})" :aria-label="'Bin ' + (e.display_name || e.name)">Bin</button>
+            </div>
+          </div>
+        </template>
+        <a class="needs-more" href="{{ base_path }}/expiring" x-show="urgent.length > 3" x-text="'and ' + (urgent.length - 3) + ' more on the use by list'"></a>
+      </div>
+    </template>
+    <template x-if="!urgent.length">
+      <div class="all-good">
+        <h2 id="needs-you-title">All good.</h2>
+        <p x-text="nextUp ? 'Next up: ' + (nextUp.display_name || nextUp.name) + ', in ' + daysUntil(nextUp.expires_on) + ' days.' : 'Nothing going off this week.'"></p>
+      </div>
+    </template>
+  </section>
+
+  <section class="run-out" aria-labelledby="run-out-title" x-show="runOut.length" x-cloak>
+    <h2 id="run-out-title" class="needs-label">Run out lately</h2>
+    <div class="run-out-chips">
+      <template x-for="r in runOut" :key="r.product_id">
+        <button type="button" class="run-out-chip" @click="addRunOut(r)" :aria-label="'Put ' + qty(r.usual_amount, r.usual_unit) + ' of ' + r.name + ' on the Order list'">
+          {{ icon('plus', 18) }}<b x-text="r.name"></b><span x-text="qty(r.usual_amount, r.usual_unit)"></span>
+        </button>
+      </template>
+    </div>
+  </section>
 
   <div class="card" x-show="batches.length" x-cloak>
     <b>Stored meals</b>
@@ -139,18 +169,20 @@
 
   <p class="small"><a href="{{ base_path }}/products">Manage products</a> · <a href="{{ base_path }}/scan">Scan an item</a></p>
 
-  <h2>Recent</h2>
-  <div class="card small history-surface">
-    <template x-for="g in history" :key="g.id">
-      <div>
-        <span class="muted" x-text="formatDate(g.at.slice(0, 10)) + ' ' + g.at.slice(11, 16)"></span>
-        <span x-text="({purchase: 'bought', consume: 'used', spoiled: 'threw out', adjust: 'adjusted'})[g.kind]"></span>
-        <span x-text="qty(Math.abs(g.amount), g.unit) + ' ' + g.name"></span>
-        <span class="muted" x-text="g.username ? '(' + g.username + ')' : ''"></span>
-      </div>
-    </template>
-    <span class="muted" x-show="!history.length">Nothing yet.</span>
-  </div>
+  <details class="recent-log">
+    <summary>Recent</summary>
+    <div class="small history-surface">
+      <template x-for="g in history" :key="g.id">
+        <div>
+          <span class="muted" x-text="formatDate(g.at.slice(0, 10)) + ' ' + g.at.slice(11, 16)"></span>
+          <span x-text="({purchase: 'bought', consume: 'used', spoiled: 'threw out', adjust: 'adjusted'})[g.kind]"></span>
+          <span x-text="qty(Math.abs(g.amount), g.unit) + ' ' + g.name"></span>
+          <span class="muted" x-text="g.username ? '(' + g.username + ')' : ''"></span>
+        </div>
+      </template>
+      <span class="muted" x-show="!history.length">Nothing yet.</span>
+    </div>
+  </details>
 
   <template x-if="historyItem">
     <div class="modal-bg" @click.self="closeHistory()" @keydown.escape.window="closeHistory()">
@@ -186,7 +218,7 @@
 function stockPage() {
   return storePricing({
     drawHistory, stores: [],
-    items: [], history: [], locations: [], entries: [], batches: [],
+    items: [], history: [], locations: [], entries: [], batches: [], expiring: [], runOut: [],
     q: '', loc: '', open: null, loaded: false, adding: false, pq: '', found: [],
     prices: !!preferences().show_prices,
     init() {
@@ -201,9 +233,10 @@ function stockPage() {
     async load() {
       try {
         const loc = this.loc ? '?location_id=' + this.loc : '';
-        [this.items, this.history, this.locations, this.batches] = await Promise.all([
+        [this.items, this.history, this.locations, this.batches, this.expiring, this.runOut] = await Promise.all([
           api('/api/stock' + loc),
-          api('/api/stock/log?limit=15'), api('/api/locations'), api('/api/cooked-batches')]);
+          api('/api/stock/log?limit=15'), api('/api/locations'), api('/api/cooked-batches'),
+          api('/api/stock/expiring?days=7'), api('/api/stock/run-out')]);
         this.items = this.items.map(s => ({...s, label: s.product_name || s.name, links: [], pricingLoaded: false,
           pricingRequested: false, pricingError: '', historyChart: null, picker: null}));
         this.loaded = true;
@@ -217,6 +250,32 @@ function stockPage() {
     },
     get overdueCount() { return this.items.filter(s => s.next_expiry && daysUntil(s.next_expiry) < 0).length; },
     get soonCount() { return this.items.filter(s => s.next_expiry && daysUntil(s.next_expiry) >= 0 && daysUntil(s.next_expiry) <= 3).length; },
+    // The soonest date of each thing dated within the week, wherever it is kept.
+    get dated() {
+      const soonest = new Map();
+      for (const e of this.expiring) {
+        const seen = soonest.get(e.product_id);
+        if (!seen || e.expires_on < seen.expires_on) soonest.set(e.product_id, e);
+      }
+      return [...soonest.values()].sort((a, b) => a.expires_on.localeCompare(b.expires_on) || a.name.localeCompare(b.name));
+    },
+    get urgent() { return this.dated.filter(e => daysUntil(e.expires_on) <= 3); },
+    get nextUp() { return this.dated.find(e => daysUntil(e.expires_on) > 3) || null; },
+    // [the big part, the small part]: "3" "days ago", "Today" ""
+    dayCount(iso) {
+      const d = daysUntil(iso);
+      if (d === 0) return ['Today', ''];
+      if (d === 1) return ['Tomorrow', ''];
+      if (d < 0) return [String(-d), d === -1 ? 'day ago' : 'days ago'];
+      return [String(d), 'days'];
+    },
+    async addRunOut(r) {
+      try {
+        await api('/api/shopping', { method: 'POST', body: { product_id: r.product_id, amount: r.usual_amount, unit_id: r.usual_unit_id } });
+        this.runOut = this.runOut.filter(x => x !== r);
+        toast(r.name + ' added to the Order list');
+      } catch (e) { oops(e); }
+    },
     async toggle(s) {
       if (this.open == s.product_id) { this.open = null; return; }
       this.open = s.product_id;

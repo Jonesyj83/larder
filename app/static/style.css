@@ -323,6 +323,32 @@ ol.instructions { margin: 0; padding-left: var(--space-6); }
 
 /* ---------- kitchen (stock) ---------- */
 
+/* what needs dealing with leads the page: a few rows, each with a big day count */
+.needs-you { margin: 0 0 var(--space-8); border-top: 1px solid var(--line); }
+.needs-label { margin: 0; padding: var(--space-3) 0 var(--space-1); font-size: var(--t-meta); color: var(--muted); }
+.needs-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; grid-template-areas: "name when actions"; align-items: center; gap: var(--space-2) var(--space-5); min-height: 76px; padding: var(--space-3) 0; border-bottom: 1px solid var(--rule); }
+.needs-name { grid-area: name; min-width: 0; overflow-wrap: anywhere; }
+.needs-name b { display: block; font-size: var(--t-title); line-height: 1.25; }
+.needs-name span { display: block; color: var(--muted); font-size: var(--t-meta); }
+.needs-when { grid-area: when; text-align: right; white-space: nowrap; font-weight: 600; }
+.needs-when b { font-size: var(--t-h1); font-weight: 800; letter-spacing: -.02em; line-height: 1; }
+.needs-actions { grid-area: actions; display: flex; gap: var(--space-2); }
+.needs-more { display: inline-block; margin-top: var(--space-3); color: var(--muted); }
+.all-good { padding: var(--space-5) 0 var(--space-4); border-bottom: 1px solid var(--rule); }
+.all-good h2 { margin: 0; font-size: var(--t-h1); font-weight: 800; letter-spacing: -.02em; color: var(--ok); }
+.all-good p { margin: var(--space-1) 0 0; color: var(--muted); }
+
+.run-out { margin: calc(-1 * var(--space-4)) 0 var(--space-8); }
+.run-out-chips { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-1); }
+.run-out-chip { display: inline-flex; align-items: center; gap: var(--space-2); min-height: 48px; padding: var(--space-2) var(--space-4) var(--space-2) var(--space-3); font-size: var(--t-body); font-weight: 400; border-radius: 999px; background: var(--surface); border-color: var(--line); }
+.run-out-chip .icon { color: var(--muted); }
+.run-out-chip b { font-weight: 700; }
+.run-out-chip span { color: var(--muted); }
+
+.recent-log { margin-top: var(--space-8); border-top: 1px solid var(--line); }
+.recent-log > summary { padding: var(--space-4) 0; color: var(--muted); }
+.recent-log > summary:hover { color: var(--text); }
+
 .stock-head, .stock-item { display: grid; grid-template-columns: minmax(160px, 1.6fr) .7fr .8fr 1fr auto; gap: var(--space-4); align-items: center; padding: var(--space-2) var(--space-4); }
 .stock-head { font-size: var(--t-meta); font-weight: 600; color: var(--muted); border-bottom: 1px solid var(--line); min-height: 44px; }
 .stock-head > :nth-child(2) { text-align: right; padding-right: var(--space-3); }
@@ -343,8 +369,7 @@ ol.instructions { margin: 0; padding-left: var(--space-6); }
 .group-head:first-child { border-top: 0; }
 .group-head.bad { color: var(--bad); }
 .group-head.warn { color: var(--warn); }
-.history-surface { background: transparent; border-width: 1px 0 0; border-radius: 0; padding-inline: 0; color: var(--muted); }
-.history-surface > template + div { padding-block: var(--space-2); }
+.history-surface { display: grid; gap: var(--space-2); padding-bottom: var(--space-4); color: var(--muted); }
 
 .date-field { display: block; max-width: 100%; }
 .date-field small { display: block; margin-top: var(--space-1); font-size: var(--t-meta); }
@@ -648,6 +673,7 @@ ol.instructions { margin: 0; padding-left: var(--space-6); }
 @media (max-width: 1050px) and (min-width: 801px) { .week { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
 @media (max-width: 800px) { .week { grid-template-columns: 1fr; } }
 @media (max-width: 740px) {
+  .needs-row { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "name when" "actions actions"; }
   .stock-quantity { padding-right: 0; }
   .stock-details .store-chips { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }

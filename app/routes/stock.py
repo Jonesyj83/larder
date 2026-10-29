@@ -4,6 +4,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field, field_validator
 
+from .. import order_history
 from .. import stock as st
 from ..auth import current_user
 from ..dates import canonical_date
@@ -78,6 +79,28 @@ def expiring(days: int = 3, db=Depends(get_db), user=Depends(current_user)):
         LEFT JOIN locations l ON l.id = s.location_id
         WHERE s.expires_on IS NOT NULL AND s.expires_on <= ?
         ORDER BY s.expires_on""", (cutoff,)))
+
+
+@router.get("/run-out")
+def run_out(db=Depends(get_db), user=Depends(current_user)):
+    """Things used up in the last fortnight that are not in the kitchen or on a list,
+    each with the amount usually bought."""
+    found = rows(db.execute("""
+        SELECT p.id AS product_id, p.name, COALESCE(p.purchase_unit_id, p.unit_id) AS unit_id, MAX(g.at) AS last_used
+        FROM stock_log g JOIN products p ON p.id = g.product_id
+        WHERE g.kind IN ('consume', 'spoiled') AND g.at >= datetime('now', '-14 days')
+          AND NOT EXISTS (SELECT 1 FROM stock s WHERE s.product_id = p.id AND s.amount > 0)
+          AND NOT EXISTS (SELECT 1 FROM shopping_list i WHERE i.product_id = p.id AND i.done = 0)
+        GROUP BY p.id ORDER BY last_used DESC, p.name COLLATE NOCASE LIMIT 8"""))
+    for item in found:
+        usual = order_history.typical(order_history.recent(db, item["product_id"]))
+        if usual and usual["unit_id"]:
+            item.update(usual_amount=usual["amount"], usual_unit_id=usual["unit_id"], usual_unit=usual["unit"])
+        else:
+            unit = db.execute("SELECT name FROM units WHERE id=?", (item["unit_id"],)).fetchone()
+            item.update(usual_amount=usual["amount"] if usual else 1, usual_unit_id=item["unit_id"],
+                        usual_unit=unit["name"] if unit else "")
+    return found
 
 
 @router.get("/log")

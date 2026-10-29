@@ -302,3 +302,85 @@ assert.deepEqual(calls[1].body, {amount: 0.5});
 """
         r = subprocess.run(['node'], input=pre+script+'\n'+stock+'\n'+'(async()=>{\n'+body+'\n})().catch(e=>{console.error(e);process.exit(1)});',text=True,capture_output=True)
         self.assertEqual(r.returncode,0,r.stderr)
+
+    def test_kitchen_leads_with_what_needs_you_today(self):
+        html = (ROOT/'app/templates/stock.html').read_text()
+        content = html.split('{% block content %}')[1]
+        # the hero comes before the stored meals, the inventory and the log
+        self.assertLess(content.index('class="needs-you"'), content.index('Stored meals'))
+        self.assertLess(content.index('class="needs-you"'), content.index('class="card inventory"'))
+        self.assertIn('<details class="recent-log">', content)
+        self.assertNotIn('<h2>Recent</h2>', content)
+        self.assertIn('All good.', content)
+        # the stock row re-grid and expiry colours stay as they were
+        self.assertIn("expiry(s.next_expiry, s.shelf_life_kind).cls", content)
+        css = (ROOT/'app/static/style.css').read_text()
+        self.assertIn('.stock-quantity { grid-column: 2; grid-row: 1; text-align: right; }', css)
+        script = (ROOT/'app/static/app.js').read_text()
+        stock = html.split('<script>')[1].split('</script>')[0]
+        pre = "const window={USER_PREFS:{date_format:'DD/MM/YYYY',measurement_system:'metric'}}; const document={addEventListener(){}}; const navigator={};\n"
+        body = r"""
+const assert = require('node:assert/strict');
+const REAL_DATE = Date;
+class FixedDate extends REAL_DATE {
+  constructor(...a) { super(...(a.length ? a : ['2026-10-12T00:00:00'])); }
+  static now() { return new FixedDate().getTime(); }
+}
+Date = FixedDate;
+const p = stockPage();
+// /api/stock/expiring?days=7 gives one row per stock entry
+p.expiring = [
+  {id:1, product_id:1, name:'Yoghurt', expires_on:'2026-10-14', location:'Fridge'},
+  {id:2, product_id:2, name:'Chicken', expires_on:'2026-10-09', location:'Fridge'},
+  {id:3, product_id:3, name:'Bread', expires_on:'2026-10-12'},
+  {id:4, product_id:1, name:'Yoghurt', expires_on:'2026-10-11', location:'Fridge'},  // the older tub wins
+  {id:5, product_id:4, name:'Spinach', expires_on:'2026-10-15'},
+  {id:6, product_id:5, name:'Cheese', expires_on:'2026-10-17'},
+];
+assert.deepEqual(p.urgent.map(e => [e.name, e.expires_on]),
+  [['Chicken','2026-10-09'], ['Yoghurt','2026-10-11'], ['Bread','2026-10-12'], ['Spinach','2026-10-15']]);
+assert.deepEqual(p.urgent.map(e => p.dayCount(e.expires_on)),
+  [['3','days ago'], ['1','day ago'], ['Today',''], ['3','days']]);
+assert.deepEqual(p.dayCount('2026-10-13'), ['Tomorrow','']);
+assert.equal(p.nextUp.name, 'Cheese');
+// nothing within three days: the calm line, with the next thing named
+p.expiring = [{id:6, product_id:5, name:'Cheese', expires_on:'2026-10-17'}];
+assert.deepEqual(p.urgent, []);
+assert.equal(p.nextUp.name, 'Cheese');
+p.expiring = [];
+assert.equal(p.nextUp, null);
+
+// a run-out chip puts the usual amount on the Order list and drops off
+const calls = [], toasts = [];
+globalThis.api = async (path, opts={}) => { calls.push({path, ...opts}); return {}; };
+globalThis.toast = m => toasts.push(m);
+p.runOut = [{product_id:7, name:'Milk', usual_amount:2, usual_unit_id:3, usual_unit:'l'},
+            {product_id:8, name:'Eggs', usual_amount:1, usual_unit_id:1, usual_unit:'dozen'}];
+await p.addRunOut(p.runOut[0]);
+assert.deepEqual(calls, [{path:'/api/shopping', method:'POST', body:{product_id:7, amount:2, unit_id:3}}]);
+assert.deepEqual(p.runOut.map(r => r.name), ['Eggs']);
+assert.deepEqual(toasts, ['Milk added to the Order list']);
+"""
+        r = subprocess.run(['node'], input=pre+script+'\n'+stock+'\n'+'(async()=>{\n'+body+'\n})().catch(e=>{console.error(e);process.exit(1)});',text=True,capture_output=True)
+        self.assertEqual(r.returncode,0,r.stderr)
+
+    def test_run_out_lists_recently_used_up_things_once(self):
+        from app.routes.stock import run_out
+        from app.routes.shopping import add, ItemIn
+        from app.stock import purchase, consume
+        self.db.execute("INSERT INTO units(id,name) VALUES(2,'l')")
+        self.db.execute("INSERT INTO products(id,name,unit_id) VALUES(2,'Milk',2),(3,'Rice',1),(4,'Jam',1)")
+        purchase(self.db, 1, 2, user_id=1); consume(self.db, 1, 2, user_id=1)          # bread used up
+        purchase(self.db, 2, 3, user_id=1); consume(self.db, 2, 3, spoiled=True, user_id=1)  # milk binned
+        purchase(self.db, 3, 2, user_id=1); consume(self.db, 3, 1, user_id=1)          # rice still in
+        purchase(self.db, 4, 1, user_id=1); consume(self.db, 4, 1, user_id=1)          # jam, long ago
+        self.db.execute("UPDATE stock_log SET at=datetime('now','-30 days') WHERE product_id=4")
+        self.db.execute("INSERT INTO order_history(product_id,amount,unit_id,store) VALUES(2,2,2,'aldi'),(2,2,2,'aldi'),(2,1,2,'coles')")
+        self.db.commit()
+        found = {r['name']: r for r in run_out(self.db, self.user)}
+        self.assertEqual(set(found), {'Bread', 'Milk'})
+        self.assertEqual((found['Milk']['usual_amount'], found['Milk']['usual_unit']), (2, 'l'))
+        self.assertEqual((found['Bread']['usual_amount'], found['Bread']['usual_unit']), (1, 'piece'))
+        # once it is on a list it is no longer suggested
+        add(ItemIn(product_id=2, amount=2), db=self.db, user=self.user)
+        self.assertEqual([r['name'] for r in run_out(self.db, self.user)], ['Bread'])
