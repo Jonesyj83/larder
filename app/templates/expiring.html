@@ -1,13 +1,25 @@
 {% extends "base.html" %}
 {% block content %}
-<div class="expiry-page" x-data="expiringPage()" x-init="load()">
+{% macro dated_row(cls) %}
+          <div class="stock-item">
+            <div class="stock-food"><img x-show="s.picture" :src="pic(s.picture)" class="thumb" alt=""><span x-text="s.name"></span></div>
+            <span class="stock-quantity" x-text="qty(s.amount, s.unit, s.unit_plural)"></span>
+            <span class="stock-place" x-text="s.location || '—'"></span>
+            <span class="stock-date {{ cls }}" x-text="expiry(s.expires_on, s.shelf_life_kind).text"></span>
+            <div class="row stock-actions">
+              <button type="button" class="small" @click="$dispatch('stock-modal', {product_id: s.product_id, mode: 'consume'})" :aria-label="'Use ' + s.name">Use</button>
+              <button type="button" class="small danger" @click="$dispatch('stock-modal', {product_id: s.product_id, mode: 'consume', spoiled: true})" :aria-label="'Spoiled ' + s.name">Spoiled</button>
+            </div>
+          </div>
+{% endmacro %}
+<div class="expiry-page" x-data="expiringPage()" x-init="load()" @stock-changed.window="load()">
   <div class="row page-head">
     <h1 class="grow">Use by</h1>
     <a href="{{ base_path }}/">Back to stock</a>
   </div>
 
   <div class="card inventory">
-    <div class="stock-head" aria-hidden="true"><span>Food</span><span>On hand</span><span>Location</span><span>Date</span><span></span></div>
+    <div class="stock-head" aria-hidden="true"><span>Food</span><span>On hand</span><span>Location</span><span>Date</span><span>Change stock</span></div>
     <p class="muted" x-show="loaded && !past.length && !soon.length && !fresh.length && !undated.length" x-cloak>
       Nothing with a date set is overdue or going off soon.
     </p>
@@ -16,12 +28,7 @@
       <div>
         <div class="group-head bad"><b>Past date</b> <span class="muted small" x-text="'(' + past.length + ')'"></span></div>
         <template x-for="s in past" :key="s.id">
-          <div class="stock-item">
-            <div class="stock-food"><img x-show="s.picture" :src="pic(s.picture)" class="thumb" alt=""><span x-text="s.name"></span></div>
-            <span class="stock-quantity" x-text="qty(s.amount, s.unit, s.unit_plural)"></span>
-            <span class="stock-place" x-text="s.location || '—'"></span>
-            <span class="stock-date bad" x-text="expiry(s.expires_on, s.shelf_life_kind).text"></span>
-          </div>
+{{ dated_row('bad') }}
         </template>
       </div>
     </template>
@@ -30,28 +37,18 @@
       <div>
         <div class="group-head warn"><b>Going off soon</b> <span class="muted small" x-text="'(' + soon.length + ')'"></span></div>
         <template x-for="s in soon" :key="s.id">
-          <div class="stock-item">
-            <div class="stock-food"><img x-show="s.picture" :src="pic(s.picture)" class="thumb" alt=""><span x-text="s.name"></span></div>
-            <span class="stock-quantity" x-text="qty(s.amount, s.unit, s.unit_plural)"></span>
-            <span class="stock-place" x-text="s.location || '—'"></span>
-            <span class="stock-date warn" x-text="expiry(s.expires_on, s.shelf_life_kind).text"></span>
-          </div>
+{{ dated_row('warn') }}
         </template>
       </div>
     </template>
 
     <template x-if="fresh.length">
-      <div>
-        <div class="group-head"><b>Fine for now</b> <span class="muted small" x-text="'(' + fresh.length + ')'"></span></div>
+      <details class="fresh-group">
+        <summary class="group-head"><b>Fine for now</b> <span class="muted small" x-text="'(' + fresh.length + ')'"></span></summary>
         <template x-for="s in fresh" :key="s.id">
-          <div class="stock-item">
-            <div class="stock-food"><img x-show="s.picture" :src="pic(s.picture)" class="thumb" alt=""><span x-text="s.name"></span></div>
-            <span class="stock-quantity" x-text="qty(s.amount, s.unit, s.unit_plural)"></span>
-            <span class="stock-place" x-text="s.location || '—'"></span>
-            <span class="stock-date ok" x-text="expiry(s.expires_on, s.shelf_life_kind).text"></span>
-          </div>
+{{ dated_row('ok') }}
         </template>
-      </div>
+      </details>
     </template>
 
     <template x-if="undated.length">
@@ -69,6 +66,7 @@
       </div>
     </template>
   </div>
+  {% include "_stock_modal.html" %}
 </div>
 <script>
 function expiringPage() {

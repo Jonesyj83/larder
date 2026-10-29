@@ -85,6 +85,17 @@
   </details>
 
   <details class="space-top">
+    <summary>Barcode scanner</summary>
+    <div class="card">
+      <label class="field">Scanner on this phone<select x-model="scanner" @change="saveScanner()" class="scanner-choice">
+        <option value="native" :disabled="!hasNativeScanner">Built in to the browser</option>
+        <option value="zxing">Reads more kinds of code, like QR codes</option>
+      </select></label>
+      <p class="muted small">Try the other one if a barcode won't scan. This is saved on this phone only.</p>
+    </div>
+  </details>
+
+  <details class="space-top">
     <summary>Store prices</summary>
     <div class="card">
       <p class="muted small">Turn a store off if you don't shop there - it stops being searched or shown anywhere.</p>
@@ -143,8 +154,11 @@ function settingsPage() {
     prefs: { diet: [], dislikes: [], other: '', diet_tags: [] }, newDislike: '',
     users: [], nu: { username: '', password: '', portion_size: 'regular' },
     isAdmin: {{ 'true' if user.is_admin else 'false' }},
+    scanner: 'native', hasNativeScanner: true,
 
     async init() {
+      this.hasNativeScanner = 'BarcodeDetector' in window;
+      try { this.scanner = localStorage.getItem('larder.scanEngine') || (this.hasNativeScanner ? 'native' : 'zxing'); } catch (e) {}
       this.loadStores();
       [this.keys, this.prefs] = await Promise.all([api('/api/me/keys'), api('/api/household/preferences')]);
       if (this.isAdmin) this.users = await api('/api/users');
@@ -170,6 +184,9 @@ function settingsPage() {
         toast('Saved');
       } catch (e) { await this.loadStores(); oops(e); }
       finally { store.saving = false; }
+    },
+    saveScanner() {
+      try { localStorage.setItem('larder.scanEngine', this.scanner); toast('Saved'); } catch (e) { oops(e); }
     },
     addDislike() {
       const v = this.newDislike.trim().replace(/,$/, '');

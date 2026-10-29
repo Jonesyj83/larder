@@ -260,6 +260,8 @@ button, a, input, select { touch-action: manipulation; }
 .seg button { border: 0; border-radius: var(--radius-control); min-height: 40px; padding: var(--space-1) var(--space-3); color: var(--muted); }
 .seg button.on, .tabs button.on { background: var(--raised); color: var(--text); border-color: var(--text); font-weight: 700; }
 .seg button.on { box-shadow: inset 0 0 0 1px var(--text); }
+.seg-wide { display: flex; width: 100%; max-width: 720px; margin: var(--space-3) auto 0; }
+.seg-wide button { flex: 1; min-height: 52px; font-size: var(--t-body); }
 .tabs { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-bottom: var(--space-3); }
 .page-head .tabs { margin: 0; }
 
@@ -367,6 +369,7 @@ ol.instructions { margin: 0; padding-left: var(--space-6); }
 .stock-entry-name { grid-column: 1 / -1; }
 .group-head { padding: var(--space-4); font-size: var(--t-meta); font-weight: 700; color: var(--muted); border-top: 1px solid var(--line); }
 .group-head:first-child { border-top: 0; }
+.fresh-group > summary { list-style-position: inside; }
 .group-head.bad { color: var(--bad); }
 .group-head.warn { color: var(--warn); }
 .history-surface { display: grid; gap: var(--space-2); padding-bottom: var(--space-4); color: var(--muted); }

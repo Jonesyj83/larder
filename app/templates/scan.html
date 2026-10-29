@@ -4,10 +4,6 @@
 <div class="configure scan-page" x-data="scanPage()">
   <div class="row page-head">
     <h1 class="grow">Scan</h1>
-    <div class="tabs">
-      <button :class="mode == 'purchase' && 'on'" @click="setMode('purchase')">Purchase</button>
-      <button :class="mode == 'consume' && 'on'" @click="setMode('consume')">Consume</button>
-    </div>
   </div>
 
   <div class="scanner" aria-label="Barcode camera preview">
@@ -21,16 +17,16 @@
       </div>
     </div>
   </div>
+  <div class="seg seg-wide scan-mode" role="group" aria-label="Adding or using up">
+    <button type="button" :class="mode == 'purchase' && 'on'" :aria-pressed="mode == 'purchase' ? 'true' : 'false'" @click="setMode('purchase')">Purchase</button>
+    <button type="button" :class="mode == 'consume' && 'on'" :aria-pressed="mode == 'consume' ? 'true' : 'false'" @click="setMode('consume')">Consume</button>
+  </div>
 
   <div class="space-top row toolbar">
     <form class="row grow" @submit.prevent="lookup(manual)">
       <input class="grow" aria-label="Barcode" x-model="manual" placeholder="Type a barcode" inputmode="numeric" autocomplete="off">
       <button>Look up</button>
     </form>
-    <select x-model="engine" @change="saveEngine()" class="scanner-choice" aria-label="Scanner">
-      <option value="native" :disabled="!hasNative">Built-in scanner</option>
-      <option value="zxing">zxing (QR, Data Matrix, more)</option>
-    </select>
     <button x-show="scanning" @click="stop(true)">Stop</button>
   </div>
 
@@ -199,6 +195,7 @@ const FORMATS = ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128', 'code_39', 'qr
 function scanPage() {
   return {
     mode: localStorage.getItem('larder.scanMode') || 'purchase',
+    // chosen in Settings, per phone
     engine: localStorage.getItem('larder.scanEngine') || 'native',
     hasNative: 'BarcodeDetector' in window,
     secure: window.isSecureContext,
@@ -218,10 +215,6 @@ function scanPage() {
       this.mode = m;
       localStorage.setItem('larder.scanMode', m);
       if (this.product) this.fillDefaults();
-    },
-    saveEngine() {
-      localStorage.setItem('larder.scanEngine', this.engine);
-      if (this.scanning) { this.stop(true); this.start(); }
     },
 
     // --- camera ---
