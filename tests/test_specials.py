@@ -152,7 +152,13 @@ asyncio.run(run())
         self.assertNotIn('productQuery', template)
         self.assertNotIn('/products\'', template)
         self.assertIn("@click=\"startAdd(offer)\"", template)
-        self.assertNotIn(":disabled=\"adding[offer.store+':'+offer.offer_id]\"", template)
+        self.assertIn(':disabled="offer.adding"', template)
+        self.assertIn('x-text="offer.addError"', template)
+        # once per page, not on every card
+        self.assertEqual(template.count('Catalogue refreshed'), 1)
+        self.assertLess(template.index('class="specials-page"'), template.index('class="page-head"'))
+        prices = template.split('class="special-prices"')[1].split('</p>')[0]
+        self.assertLess(prices.index('class="saving"'), prices.index('<strong'))
         self.assertIn("'/api/specials/add'", template)
         self.assertIn('SPECIAL_ADD_TIMEOUT_MS=15000', template)
         self.assertIn('Request timed out. Check Order before retrying.', template)
@@ -165,19 +171,25 @@ asyncio.run(run())
         script = script.replace('SPECIAL_ADD_TIMEOUT_MS=15000', 'SPECIAL_ADD_TIMEOUT_MS=10')
         harness = script + r'''
 global.toast=()=>{};
-const page=specialsPage(), offer={store:'coles',offer_id:'42'};
+const page=specialsPage(), offer={store:'coles',offer_id:'42'}, other={store:'coles',offer_id:'43'};
 global.api=async()=>{throw new Error('Server unavailable')};
 await page.startAdd(offer);
-if(page.addError!=='Server unavailable') throw new Error('API failure did not show an error');
+// the error sits on the card that was tapped, not at the foot of the page
+if(offer.addError!=='Server unavailable') throw new Error('API failure did not show an error');
+if(other.addError) throw new Error('error shown on the wrong card');
 global.api=()=>new Promise(()=>{});
 await page.startAdd(offer);
-if(page.addError!=='Request timed out. Check Order before retrying.') throw new Error('timeout did not explain how to retry');
+if(offer.addError!=='Request timed out. Check Order before retrying.') throw new Error('timeout did not explain how to retry');
+if(offer.adding) throw new Error('card stayed busy after a timeout');
 let calls=0, pending=[];
 global.api=()=>{calls++;return new Promise(resolve=>pending.push(resolve));};
-const first=page.startAdd(offer), second=page.startAdd(offer);
-if(calls!==2) throw new Error('A click was blocked while another add was pending');
+const first=page.startAdd(offer), again=page.startAdd(offer), second=page.startAdd(other);
+// a second tap on a card that is still adding does nothing; other cards still work
+if(calls!==2) throw new Error('expected one request per card, got '+calls);
+if(!offer.adding) throw new Error('card not marked busy while adding');
 pending.forEach(resolve=>resolve({outcome:'added'}));
-await Promise.all([first,second]);
+await Promise.all([first,again,second]);
+if(offer.adding||offer.addError) throw new Error('card not reset after adding');
 '''
         result = subprocess.run(['node', '--input-type=module', '-e', harness], cwd=ROOT,
                                 text=True, capture_output=True, timeout=5)
