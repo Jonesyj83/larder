@@ -1,46 +1,41 @@
 <!doctype html>
-<html lang="en">
+<html lang="en-AU">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>{{ title }} - Larder</title>
-<script>window.BASE_PATH = {{ base_path | tojson }};
-window.UNIT_RULES = {{ (unit_rules | default(none)) | tojson }};
-window.USER_PREFS = {date_format: {{ (user.date_format | default('DD/MM/YYYY')) | tojson }}, measurement_system: {{ (user.measurement_system | default('metric')) | tojson }}, show_prices: {{ (user.show_prices | default(false)) | tojson }}, portion_size: {{ (user.portion_size | default('regular')) | tojson }}};</script>
+<title>{{ title }} · Larder</title>
+<script>window.BASE_PATH = {{ base_path | tojson }};</script>
 <link rel="manifest" href="{{ base_path }}/manifest.webmanifest">
-<meta name="theme-color" content="#171d25">
+<meta name="theme-color" content="#14181d">
 <link rel="icon" href="{{ base_path }}/static/icon.svg" type="image/svg+xml">
-<link rel="apple-touch-icon" href="{{ base_path }}/icon-192.png">
-<link rel="preload" href="{{ base_path }}/static/fonts/atkinson-hyperlegible-next-latin.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="{{ base_path }}/static/style.css?v=24">
-<script src="{{ base_path }}/static/app.js?v=18"></script>
-<script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.14.1/dist/cdn.min.js"></script>
+<link rel="stylesheet" href="{{ base_path }}/static/style.css?v=v2-1">
+<script src="{{ base_path }}/static/app.js?v=v2-1"></script>
+<script defer src="{{ base_path }}/static/alpine.min.js?v=3.14.1"></script>
 </head>
 <body>
-{% from '_icons.html' import icon %}
 {% if user %}
-{% set here = request.url.path %}
-{% set section = 'kitchen' if here in (base_path + '/', base_path, '/') else
-                 'shop' if here == base_path + '/lists' else
-                 'scan' if here == base_path + '/scan' else
-                 'meals' if here.startswith(base_path + '/recipes') else 'more' %}
-<header class="topbar">
+{% set here = request.url.path[base_path|length:] or '/' %}
+<header class="top">
   <a class="brand" href="{{ base_path }}/">Larder</a>
-  <nav class="tabbar" aria-label="Main navigation">
-  {% for key, href, label in [('kitchen', '/', 'Kitchen'), ('shop', '/lists', 'Shop'), ('scan', '/scan', 'Scan'), ('meals', '/recipes', 'Meals'), ('more', '/more', 'More')] %}
-    <a class="tab {{ 'on' if section == key }}" href="{{ base_path }}{{ href }}"
-       {%- if section == key %} aria-current="{{ 'page' if here == base_path + href or (key == 'kitchen' and here == base_path) else 'true' }}"{% endif %}>
-      {{- icon(key if key != 'more' else 'menu', 22) }}<span>{{ label }}</span></a>
+  <nav class="tabs" aria-label="Main">
+  {% for href, label, d in [
+      ('/', 'Pantry', 'M4 5h16v4H4zM5 9v10h14V9M10 13h4'),
+      ('/list', 'List', 'M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01'),
+      ('/meals', 'Meals', 'M6 3v8a2 2 0 0 0 4 0V3M8 11v10M17 3c-2 0-3 3-3 6s1 4 3 4v8'),
+      ('/prices', 'Prices', 'M4 19l5-6 4 3 7-9M15 7h5v5')] %}
+    <a href="{{ base_path }}{{ href }}" class="{{ 'on' if here == href }}" {% if here == href %}aria-current="page"{% endif %}>
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{ d }}"/></svg>{{ label }}</a>
   {% endfor %}
   </nav>
+  <a class="right muted" href="{{ base_path }}/settings" aria-label="Settings" title="Settings">
+    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/></svg></a>
 </header>
 {% endif %}
-<main id="main"{% if user %} class="with-tabs"{% endif %}>
+<main>
 {% block content %}{% endblock %}
 </main>
 <div x-data role="status" aria-live="polite">
-  <div x-cloak x-show="$store.toast.msg" class="toast" :class="$store.toast.bad && 'bad'"
-       x-text="$store.toast.msg" @click="$store.toast.msg = ''"></div>
+  <div x-cloak x-show="$store.toast.msg" class="toast" :class="$store.toast.bad && 'bad'" x-text="$store.toast.msg" @click="$store.toast.msg=''"></div>
 </div>
 </body>
 </html>

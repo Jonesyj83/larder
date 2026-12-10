@@ -580,7 +580,7 @@ class CatalogueMatching(unittest.TestCase):
 
     def test_history_type_excludes_retailer_brand_without_changing_links(self):
         self.db.executescript("""
-            INSERT INTO products(id,name,unit_id) VALUES(1,'grated cheese',1);
+            INSERT INTO products(id,name) VALUES(1,'grated cheese');
             INSERT INTO coles_catalogue(coles_id,name,brand,size) VALUES
                 (1,'Grated Parmesan Cheese','Kraft','125g');
             INSERT INTO product_store_links(product_id,store,store_item_id,store_name) VALUES

@@ -1,0 +1,158 @@
+{% extends "base.html" %}
+{% block content %}
+<div x-data="prices()" x-init="init()">
+  <h1>Prices</h1>
+  <form class="add" @submit.prevent="search()">
+    <input type="search" x-model="q" placeholder="Search your items or any store…" aria-label="Search prices" list="pantry-names">
+    <datalist id="pantry-names"><template x-for="p in pantry"><option :value="p.name"></option></template></datalist>
+    <button class="primary" :disabled="!q.trim()">Search</button>
+  </form>
+
+  <!-- one item: prices now, and its history -->
+  <template x-if="item">
+    <div>
+      <div class="row"><h2 class="grow" style="color:var(--text);font-size:1.25rem;margin:.5rem 0" x-text="item.product.name"></h2>
+        <button class="ghost" @click="close()">Back</button></div>
+      <div class="card">
+        <template x-for="s in item.enabled" :key="s">
+          <div class="prow">
+            <span class="store" :class="s" x-text="storeName(s)"></span>
+            <span class="small sub">
+              <span x-show="item.stores[s]" x-text="label(item.stores[s])"></span>
+              <span class="tag" x-show="item.stores[s]?.substitute" title="A similar product, not the same one">similar</span>
+              <span class="muted" x-show="item.stores[s]?.stale">· no longer sold</span>
+              <span class="muted" x-show="!item.stores[s]">Not matched</span>
+            </span>
+            <span class="money" style="text-align:right">
+              <span x-text="money(item.stores[s]?.price)" :class="isCheapest(s) && 'deal'"></span>
+              <span class="small muted" x-show="item.stores[s]?.was_price" x-text="' was ' + money(item.stores[s]?.was_price)"></span>
+            </span>
+            <button class="ghost small act" @click="rematch(s)" x-text="item.stores[s] ? 'Change match' : 'Find it'"></button>
+          </div>
+        </template>
+        <template x-if="matchStore">
+          <div style="margin-top:.8rem">
+            <form class="add" @submit.prevent="findAt()">
+              <input type="search" x-model="matchQ" :aria-label="'Search ' + storeName(matchStore)">
+              <button>Search <span x-text="storeName(matchStore)"></span></button>
+            </form>
+            <div class="list">
+              <template x-for="c in matchResults" :key="c.item_id">
+                <div class="item"><span class="grow small" x-text="c.name + ' ' + c.size"></span>
+                  <span class="money" x-text="money(c.price)"></span>
+                  <button @click="pick(c)">Use</button></div>
+              </template>
+              <div class="item muted small" x-show="matchSearched && !matchResults.length">Nothing found.</div>
+            </div>
+            <p class="row"><button class="ghost" @click="matchStore=null">Cancel</button>
+              <button class="ghost danger" x-show="item.stores[matchStore]" @click="unlink()">Remove match</button></p>
+          </div>
+        </template>
+      </div>
+      <div class="card">
+        <svg class="chart" x-ref="chart" role="img" aria-label="Price history by store"></svg>
+        <p class="empty" x-show="!hasChart">No price history yet. It builds up from the weekly store crawls.</p>
+        <div class="legend" x-show="hasChart">
+          <template x-for="s in item.history.series"><span class="store" :class="s.store"
+            x-text="'— ' + storeName(s.store) + (s.usual ? ' (usually ' + money(s.usual) + ')' : '')"></span></template>
+          <span x-show="item.history.paid.length">● what you paid</span>
+          <span class="muted">○ "special" that isn't cheaper than usual</span>
+        </div>
+      </div>
+    </div>
+  </template>
+
+  <!-- search results -->
+  <template x-if="!item && results">
+    <div>
+      <template x-if="mine.length">
+        <div><h2>Your items</h2>
+          <div class="list"><template x-for="p in mine" :key="p.id">
+            <div class="item"><button class="name" @click="open(p.id)" x-text="p.name"></button><span class="muted">›</span></div>
+          </template></div></div>
+      </template>
+      <template x-for="(found, store) in results" :key="store">
+        <div x-show="found.length"><h2 class="store" :class="store" x-text="storeName(store)"></h2>
+          <div class="list"><template x-for="c in found" :key="c.item_id">
+            <div class="item"><span class="grow small" x-text="c.name + ' ' + c.size"></span>
+              <span class="small muted" x-show="c.was_price" x-text="'was ' + money(c.was_price)"></span>
+              <span class="money" x-text="money(c.price)"></span></div>
+          </template></div></div>
+      </template>
+      <p class="muted small" x-show="!mine.length">Add "<span x-text="q"></span>" in the Pantry to track its price.</p>
+    </div>
+  </template>
+
+  <!-- default: real deals on things you buy -->
+  <template x-if="!item && !results">
+    <div>
+      <h2>Real specials on your stuff</h2>
+      <p class="muted small" style="margin-top:-.4rem">Only specials actually cheaper than the usual price, judged from the price history.</p>
+      <div class="list" x-show="deals.length"><template x-for="d in deals" :key="d.product_id + d.store">
+        <div class="item">
+          <span class="dot" :class="d.status"></span>
+          <button class="name" @click="open(d.product_id)"><span x-text="d.name"></span>
+            <span class="small store" :class="d.store" x-text="' · ' + storeName(d.store)"></span></button>
+          <span class="small muted money" x-text="'usually ' + money(d.usual)"></span>
+          <span class="money deal" x-text="money(d.price)"></span>
+        </div>
+      </template></div>
+      <p class="empty" x-show="dealsLoaded && !deals.length">No real specials on your items right now.</p>
+    </div>
+  </template>
+</div>
+<script>
+function prices() {
+  return {
+    q: '', pantry: [], results: null, item: null, deals: [], dealsLoaded: false, hasChart: false,
+    matchStore: null, matchQ: '', matchResults: [], matchSearched: false,
+    async init() {
+      await attempt(async () => { this.pantry = await api('/pantry'); });
+      const id = new URLSearchParams(location.search).get('id');
+      if (id) await this.open(Number(id));
+      attempt(async () => { this.deals = await api('/deals'); this.dealsLoaded = true; });
+    },
+    label(p) { return !p ? '' : (p.size && !p.name.toLowerCase().includes(p.size.toLowerCase()) ? p.name + ' ' + p.size : p.name); },
+    get mine() { const q = this.q.trim().toLowerCase(); return this.pantry.filter(p => p.name.toLowerCase().includes(q)); },
+    async search() {
+      const q = this.q.trim(); if (!q) return;
+      const exact = this.pantry.find(p => p.name.toLowerCase() === q.toLowerCase());
+      if (exact) return this.open(exact.id);
+      this.item = null;
+      await attempt(async () => { this.results = await api('/search?q=' + encodeURIComponent(q)); });
+    },
+    async open(id) {
+      await attempt(async () => {
+        this.item = await api('/prices/' + id); this.matchStore = null;
+        history.replaceState(null, '', BASE + '/prices?id=' + id);
+        this.$nextTick(() => { this.hasChart = drawChart(this.$refs.chart, this.item.history); });
+      });
+    },
+    close() { this.item = null; history.replaceState(null, '', BASE + '/prices'); },
+    isCheapest(s) {
+      const ps = Object.values(this.item.stores).map(v => v.price).filter(v => v != null);
+      return ps.length > 1 && this.item.stores[s]?.price === Math.min(...ps);
+    },
+    rematch(s) { this.matchStore = s; this.matchQ = this.item.product.name; this.matchResults = []; this.matchSearched = false; this.findAt(); },
+    async findAt() {
+      await attempt(async () => {
+        const r = await api('/search?store=' + this.matchStore + '&q=' + encodeURIComponent(this.matchQ));
+        this.matchResults = r[this.matchStore] || []; this.matchSearched = true;
+      });
+    },
+    async pick(c) {
+      await attempt(async () => {
+        await api(`/products/${this.item.product.id}/link`, {method: 'POST', body: {store: this.matchStore, item_id: c.item_id}});
+        await this.open(this.item.product.id);
+      });
+    },
+    async unlink() {
+      await attempt(async () => {
+        await api(`/products/${this.item.product.id}/link/${this.matchStore}`, {method: 'DELETE'});
+        await this.open(this.item.product.id);
+      });
+    },
+  };
+}
+</script>
+{% endblock %}

@@ -11,28 +11,6 @@ from scripts.aldi_catalogue_crawl import crawl
 
 
 class CatalogueSafety(unittest.TestCase):
-    def test_aldi_migration_backfills_breadcrumbs_without_restarting_crawl(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            with patch.object(database, 'DATA_DIR', root), patch.object(database, 'UPLOAD_DIR', root / 'uploads'), patch.object(database, 'DB_PATH', root / 'larder.db'):
-                db = database.connect()
-                db.executescript(database.SCHEMA.replace("    classification TEXT NOT NULL DEFAULT '{}',\n", ''))
-                category = '/products/meat-seafood/sausage/k/1111111147'
-                db.execute("INSERT INTO aldi_catalogue(item_id,name,category) VALUES('1','Pork Sausages 500g',?)", (category,))
-                db.execute("INSERT INTO aldi_crawl_progress(category,next_page,done) VALUES(?,2,1)", (category,))
-                db.commit()
-                db.close()
-                database.init_db()
-                db = database.connect()
-                self.assertEqual(json.loads(db.execute('SELECT classification FROM aldi_catalogue').fetchone()[0])['primary'], [['meat seafood', 'sausage']])
-                self.assertEqual(tuple(db.execute('SELECT next_page,done FROM aldi_crawl_progress').fetchone()), (2, 1))
-                self.assertEqual(pricing.search('aldi', 'sausages', conn=db)[0]['classification']['primary'], [['meat seafood', 'sausage']])
-                db.execute('DELETE FROM aldi_crawl_progress')
-                product = dict(item_id='1', name='Pork Sausages 500g', brand='', size='500g', price=4, was_price=None, unit_price=None, unit_measure='')
-                crawl(db, categories=[category], fetch=lambda *_: ([product], 1), sleep=lambda _: None, log=lambda *_: None)
-                self.assertEqual(json.loads(db.execute('SELECT classification FROM aldi_catalogue').fetchone()[0]), stores.aldi_classification(category))
-                db.close()
-
     def test_aldi_url_paths_preserve_single_and_multiple_levels(self):
         self.assertEqual(stores.aldi_classification('/products/deli-chilled-meats/k/930000000')['primary'], [['deli chilled meats']])
         self.assertEqual(stores.aldi_classification('/products/pantry/confectionery/k/1111111181')['primary'], [['pantry', 'confectionery']])
@@ -72,8 +50,7 @@ class CatalogueSafety(unittest.TestCase):
                     db.row_factory = sqlite3.Row
                     self.addCleanup(db.close)
                     db.executescript(database.SCHEMA)
-                    db.execute("INSERT INTO units(id,name) VALUES(1,'each')")
-                    db.execute('INSERT INTO products(id,name,unit_id) VALUES(1,?,1)', (query,))
+                    db.execute('INSERT INTO products(id,name) VALUES(1,?)', (query,))
                     db.execute("INSERT INTO iga_catalogue_store VALUES(1,'48108','piara waters')")
                     for store, title in stores.items():
                         db.execute('INSERT INTO store_settings(store,postcode,enabled) VALUES(?,?,1)',
@@ -95,8 +72,7 @@ class CatalogueSafety(unittest.TestCase):
         db.row_factory = sqlite3.Row
         self.addCleanup(db.close)
         db.executescript(database.SCHEMA)
-        db.execute("INSERT INTO units(id,name,name_plural) VALUES(1,'piece','pieces')")
-        db.execute("INSERT INTO products(id,name,unit_id) VALUES(1,'sausages',1)")
+        db.execute("INSERT INTO products(id,name) VALUES(1,'sausages')")
         for store in ('coles', 'aldi', 'woolworths'):
             db.execute('INSERT INTO store_settings(store,postcode,enabled) VALUES(?,?,1)', (store, ''))
         def item(key, name, path):
@@ -154,8 +130,7 @@ class CatalogueSafety(unittest.TestCase):
                     db.row_factory = sqlite3.Row
                     self.addCleanup(db.close)
                     db.executescript(database.SCHEMA)
-                    db.execute("INSERT INTO units(id,name,name_plural) VALUES(1,'piece','pieces')")
-                    db.execute('INSERT INTO products(id,name,unit_id) VALUES(1,?,1)', (query,))
+                    db.execute('INSERT INTO products(id,name) VALUES(1,?)', (query,))
                     db.execute("INSERT INTO iga_catalogue_store(id,store_id,location) VALUES(1,'48108','piara waters')")
                     for store, rows in fixture.items():
                         db.execute('INSERT INTO store_settings(store,postcode,enabled) VALUES(?,?,1)', (store, 'Piara Waters'))

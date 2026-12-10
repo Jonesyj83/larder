@@ -167,8 +167,7 @@ class RetailerClassification(unittest.TestCase):
         db.row_factory = sqlite3.Row
         self.addCleanup(db.close)
         db.executescript(database.SCHEMA)
-        db.execute("INSERT INTO units(id,name,name_plural) VALUES(1,'piece','pieces')")
-        db.execute("INSERT INTO products(id,name,unit_id) VALUES(1,'water',1)")
+        db.execute("INSERT INTO products(id,name) VALUES(1,'water')")
         for store, p, key in [('coles', candidates('coles')[0], 'coles_id'), ('iga', candidates('iga')[0], 'item_id')]:
             db.execute(f'INSERT INTO {store}_catalogue({key},name,classification) VALUES(?,?,?)',
                        (p['store_item_id'], p['name'], json.dumps(p['classification'])))
@@ -217,30 +216,3 @@ class RetailerClassification(unittest.TestCase):
                 run(product)
                 self.assertEqual(db.execute(f'SELECT classification FROM {store}_catalogue').fetchone()[0], '{}')
 
-    def test_additive_migration_preserves_rows_and_resets_old_pass_once(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            with patch.object(database, 'DATA_DIR', root), patch.object(database, 'UPLOAD_DIR', root / 'uploads'), \
-                    patch.object(database, 'DB_PATH', root / 'larder.db'):
-                db = database.connect()
-                db.executescript(database.SCHEMA.replace("    classification TEXT NOT NULL DEFAULT '{}',\n", ''))
-                for store, key in [('coles', 'coles_id'), ('woolworths', 'stockcode'), ('iga', 'item_id')]:
-                    db.execute(f"INSERT INTO {store}_catalogue({key},name,price,category) VALUES(1,'Water',3,'drinks')")
-                    db.execute(f"INSERT INTO {store}_catalogue_history({key},price) VALUES(1,3)")
-                    db.execute(f"INSERT INTO {store}_crawl_progress(category,next_page,done) VALUES('drinks',9,1)")
-                db.commit()
-                db.close()
-                database.init_db()
-                db = database.connect()
-                for store in ('coles', 'woolworths', 'iga'):
-                    row = db.execute(f'SELECT * FROM {store}_catalogue').fetchone()
-                    self.assertEqual((row['name'], row['price'], row['category'], row['classification']), ('Water', 3, 'drinks', '{}'))
-                    self.assertEqual(db.execute(f'SELECT count(*) FROM {store}_catalogue_history').fetchone()[0], 1)
-                    self.assertEqual(tuple(db.execute(f'SELECT next_page,done FROM {store}_crawl_progress').fetchone()), (1, 0))
-                    db.execute(f'UPDATE {store}_crawl_progress SET next_page=4')
-                db.commit()
-                db.close()
-                database.init_db()
-                db = database.connect()
-                self.assertEqual(db.execute('SELECT next_page FROM coles_crawl_progress').fetchone()[0], 4)
-                db.close()

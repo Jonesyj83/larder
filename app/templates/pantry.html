@@ -1,0 +1,82 @@
+{% extends "base.html" %}
+{% block content %}
+<div x-data="pantry()" x-init="load()">
+  <div class="row"><h1 class="grow">Pantry</h1>
+    <a class="btn" href="{{ base_path }}/import">Import receipt</a></div>
+
+  <form class="add" @submit.prevent="add()">
+    <input type="search" x-model="q" placeholder="Find or add an item…" aria-label="Find or add an item" enterkeyhint="done">
+    <button class="primary" :disabled="!q.trim()">Add</button>
+  </form>
+
+  <div class="chips" role="group" aria-label="Show">
+    <template x-for="[key, label] in [['all','All'],['need','Low & out'],['staple','Staples']]">
+      <button class="chip" :class="filter===key && 'on'" @click="filter=key" :aria-pressed="filter===key"
+              x-text="label + (key==='need' && needCount ? ' (' + needCount + ')' : '')"></button>
+    </template>
+  </div>
+
+  <div class="list" x-show="shown.length">
+    <template x-for="p in shown" :key="p.id">
+      <div>
+        <div class="item">
+          <button class="star" :class="p.staple && 'on'" @click="save(p, {staple: !p.staple})"
+                  :aria-label="(p.staple ? 'Unmark ' : 'Mark ') + p.name + ' as a staple'"
+                  :title="p.staple ? 'Staple: goes on the list when low' : 'Mark as staple'">★</button>
+          <button class="name" @click="open = open===p.id ? null : p.id" :aria-expanded="open===p.id">
+            <span x-text="p.name"></span>
+            <span class="tag" x-show="p.on_list">on list</span>
+          </button>
+          <div class="status" role="group" :aria-label="p.name + ' status'">
+            <template x-for="s in ['got','low','out']">
+              <button :class="[s, p.status===s && 'on']" @click="save(p, {status: s})" :aria-pressed="p.status===s"
+                      x-text="s==='got' ? 'Got' : s==='low' ? 'Low' : 'Out'"></button>
+            </template>
+          </div>
+        </div>
+        <div class="item" x-show="open===p.id" x-cloak>
+          <input type="text" x-model="p.rename" :placeholder="p.name" aria-label="New name" @keydown.enter="rename(p)">
+          <button @click="rename(p)" :disabled="!p.rename">Rename</button>
+          <a class="btn" :href="BASE + '/prices?id=' + p.id">Prices</a>
+          <button class="danger" @click="remove(p)">Delete</button>
+        </div>
+      </div>
+    </template>
+  </div>
+  <p class="empty" x-show="loaded && !shown.length" x-text="q ? 'Nothing called that yet. Hit Add.' : filter==='need' ? 'Nothing low or out.' : filter==='staple' ? 'Tap the ★ on things you always want in the house.' : 'Empty. Import a receipt or add things above.'"></p>
+</div>
+<script>
+function pantry() {
+  return {
+    items: [], q: '', filter: 'all', open: null, loaded: false,
+    async load() { await attempt(async () => { this.items = (await api('/pantry')).map(p => ({...p, rename: ''})); this.loaded = true; }); },
+    get needCount() { return this.items.filter(p => p.status !== 'got').length; },
+    get shown() {
+      const q = this.q.trim().toLowerCase();
+      return this.items.filter(p => (!q || p.name.toLowerCase().includes(q)) &&
+        (this.filter === 'all' || (this.filter === 'need' ? p.status !== 'got' : p.staple)));
+    },
+    async add() {
+      const name = this.q.trim(); if (!name) return;
+      await attempt(async () => {
+        const r = await api('/products', {method: 'POST', body: {name}});
+        toast(r.new ? `Added ${name}` : `${name}: marked Got`);
+        this.q = ''; await this.load();
+      });
+    },
+    async save(p, change) {
+      await attempt(async () => {
+        await api('/products/' + p.id, {method: 'PATCH', body: change});
+        if (change.status && change.status !== 'got' && p.staple) toast(`${p.name} added to the list`);
+        await this.load();
+      });
+    },
+    async rename(p) { if (p.rename.trim()) await this.save(p, {name: p.rename.trim()}); },
+    async remove(p) {
+      if (!confirm(`Delete ${p.name}? Its price history stays with the stores.`)) return;
+      await attempt(async () => { await api('/products/' + p.id, {method: 'DELETE'}); await this.load(); });
+    },
+  };
+}
+</script>
+{% endblock %}

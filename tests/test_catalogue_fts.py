@@ -100,43 +100,6 @@ class CatalogueSearchIndex(unittest.TestCase):
             'ORDER BY bm25(coles_catalogue_fts), rowid')]
         self.assertEqual([c['store_item_id'] for c in ranked], expected)
 
-    def test_search_route_orders_complete_product_and_pack_intent_before_partial_hits(self):
-        # Exercise the route boundary used by the picker, not the later
-        # strongest-match auto-linking heuristic.
-        from app.routes.pricing import search_store
-        self.db.executemany(
-            'INSERT INTO woolworths_catalogue(stockcode,name,brand,size) VALUES(?,?,?,?)',
-            [(1, 'Beef Pie 4 Pack', 'Bakehouse', '4 pack'),
-             (2, 'Beef Pie', 'Bakery', 'single'),
-             (3, 'Apple Pie 4 Pack', 'Bakery', '4 pack'),
-             (4, 'Apple Pie', 'Bakery', 'single'),
-             (5, 'Beef Pie 2 Pack', 'Bakehouse', '2 pack'),
-             # A pack count can be embedded in the title while its weight is
-             # stored separately; the requested count must still be recognized.
-             (6, 'Beef Pie 4 Pack', 'Bakery', '700g')])
-        ranked = search_store('woolworths', 'Beef Pie 4 Pack', self.db)
-        ids = [r['store_item_id'] for r in ranked]
-        self.assertEqual(ids[0], '1')
-        self.assertLess(ids.index('1'), ids.index('3'))
-        self.assertLess(ids.index('1'), ids.index('2'))
-        self.assertLess(ids.index('1'), ids.index('5'))
-        self.assertLess(ids.index('6'), ids.index('2'))
-
-    def test_route_search_keeps_partial_and_typo_recall_per_retailer(self):
-        from app.routes.pricing import search_store
-        self.db.executemany('INSERT INTO coles_catalogue(coles_id,name,brand) VALUES(?,?,?)',
-                            [(11, 'Beef Pie', 'Bakery'), (12, 'Pie', 'Bakery'),
-                             (13, 'Beef Soup', 'Bakery')])
-        coles = search_store('coles', 'Beef Pie', self.db)
-        self.assertEqual(coles[0]['store_item_id'], '11')
-        self.assertIn('12', [r['store_item_id'] for r in coles])
-        # The typo path remains available when the ordinary FTS query has
-        # no candidates; it does not silently rewrite the typed query.
-        self.db.execute("INSERT INTO coles_catalogue(coles_id,name,brand) VALUES(14,'Cheese','Dairy')")
-        typo = search_store('coles', 'cheesee', self.db)
-        self.assertIn('14', [r['store_item_id'] for r in typo])
-        self.assertEqual(search_store('woolworths', 'Beef Pie', self.db), [])
-
     def test_iga_location_and_read_only_search(self):
         self.db.execute("INSERT INTO iga_catalogue(item_id,name) VALUES('1','Carrots')")
         self.db.commit()

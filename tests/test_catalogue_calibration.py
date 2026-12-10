@@ -19,7 +19,7 @@ class CatalogueCalibration(unittest.TestCase):
                 with closing(sqlite3.connect(':memory:')) as db:
                     db.row_factory = sqlite3.Row
                     db.executescript(database.SCHEMA)
-                    db.execute('INSERT INTO products(id,name,unit_id) VALUES(1,?,1)', (case['query'],))
+                    db.execute('INSERT INTO products(id,name) VALUES(1,?)', (case['query'],))
                     for link in case['history']:
                         table, key = pricing._CATALOGUE_TABLES[link['store']]
                         db.execute(f'INSERT INTO {table}({key},name,brand) VALUES(?,?,?)',
@@ -75,7 +75,7 @@ class CatalogueCalibration(unittest.TestCase):
         with closing(sqlite3.connect(':memory:')) as db:
             db.row_factory=sqlite3.Row
             db.executescript(database.SCHEMA)
-            db.execute("INSERT INTO products(id,name,unit_id) VALUES(1,'black pepper',1)")
+            db.execute("INSERT INTO products(id,name) VALUES(1,'black pepper')")
             for store,name in [('coles','Ground Black Pepper'),('woolworths','Black Pepper Grinder')]:
                 table,key=pricing._CATALOGUE_TABLES[store]
                 db.execute(f'INSERT INTO {table}({key},name,brand) VALUES(1,?,?)',(name,store))

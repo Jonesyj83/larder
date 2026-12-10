@@ -1,0 +1,74 @@
+{% extends "base.html" %}
+{% block content %}
+<div x-data="meals()" x-init="load()">
+  <div class="row"><h1 class="grow">Meals</h1>
+    <button @click="edit({id:null, name:'', text:''})">New meal</button></div>
+  <p class="muted small">Tick what you'll eat this break. Anything you haven't got goes on the list.</p>
+
+  <template x-if="form">
+  <form class="card stack" @submit.prevent="saveForm()">
+    <label for="mn">Meal</label>
+    <input id="mn" type="text" x-model="form.name" placeholder="e.g. Spag bol" required>
+    <label for="mi">What's in it (one per line, or commas)</label>
+    <textarea id="mi" rows="5" x-model="form.text" placeholder="Mince&#10;Pasta&#10;Pasta sauce&#10;Onion"></textarea>
+    <div class="row" style="margin-top:.8rem">
+      <button class="primary">Save</button>
+      <button type="button" class="ghost" @click="form=null">Cancel</button>
+      <button type="button" class="danger right" x-show="form.id" @click="remove()">Delete meal</button>
+    </div>
+  </form>
+  </template>
+
+  <div class="list" x-show="list.length">
+    <template x-for="m in list" :key="m.id">
+      <div class="item" style="align-items:flex-start">
+        <input type="checkbox" style="margin-top:.2rem" :value="m.id" x-model.number="picked" :aria-label="'Pick ' + m.name">
+        <div class="grow">
+          <div style="font-weight:700" x-text="m.name"></div>
+          <div class="row wrap small" style="gap:.25rem .8rem;margin-top:.2rem">
+            <template x-for="i in m.items" :key="i.id">
+              <span class="row" style="gap:.3rem"><span class="dot" :class="i.status"></span><span x-text="i.name"></span></span>
+            </template>
+            <span class="muted" x-show="!m.items.length">No ingredients yet</span>
+          </div>
+        </div>
+        <button class="ghost" @click="edit({id:m.id, name:m.name, text:m.items.map(i => i.name).join('\n')})" :aria-label="'Edit ' + m.name">Edit</button>
+      </div>
+    </template>
+  </div>
+  <p class="empty" x-show="loaded && !list.length">No meals yet. Add the handful you actually cook.</p>
+
+  <div style="position:sticky;bottom:5rem;margin-top:1rem" x-show="picked.length" x-cloak>
+    <button class="primary" style="width:100%" @click="plan()" x-text="'Put ' + picked.length + ' meal' + (picked.length > 1 ? 's' : '') + ' on the list'"></button>
+  </div>
+</div>
+<script>
+function meals() {
+  return {
+    list: [], picked: [], form: null, loaded: false,
+    async load() { await attempt(async () => { this.list = await api('/meals'); this.loaded = true; }); },
+    edit(m) { this.form = m; this.$nextTick(() => document.getElementById('mn').focus()); },
+    async saveForm() {
+      const items = this.form.text.split(/[\n,]/).map(s => s.trim()).filter(Boolean);
+      const body = {name: this.form.name, items};
+      await attempt(async () => {
+        if (this.form.id) await api('/meals/' + this.form.id, {method: 'PUT', body});
+        else await api('/meals', {method: 'POST', body});
+        this.form = null; await this.load();
+      });
+    },
+    async remove() {
+      if (!confirm('Delete ' + this.form.name + '?')) return;
+      await attempt(async () => { await api('/meals/' + this.form.id, {method: 'DELETE'}); this.form = null; await this.load(); });
+    },
+    async plan() {
+      await attempt(async () => {
+        const r = await api('/meals/plan', {method: 'POST', body: {meal_ids: this.picked}});
+        toast(`Added ${r.added.length} to the list` + (r.have.length ? `, already got ${r.have.length}` : ''));
+        this.picked = []; await this.load();
+      });
+    },
+  };
+}
+</script>
+{% endblock %}

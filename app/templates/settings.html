@@ -1,247 +1,67 @@
-{% from '_icons.html' import icon %}
 {% extends "base.html" %}
 {% block content %}
-<div class="configure settings-page" x-data="settingsPage()">
-  <div class="row page-head"><h1>Settings</h1></div>
-
-  <h2>You</h2>
-  <p class="muted small">Portion size, date format, measurements and price visibility save when changed.</p>
-  <div class="card">
-    <label>Portion size</label>
-    <div class="row">
-      <select x-model="portion" class="portion-choice" aria-label="Portion size" @change="savePortion()">
-        <option value="small">Small portions</option>
-        <option value="regular">Regular</option>
-        <option value="large">Large</option>
-      </select>
-      <span class="muted small">Used for working out servings in the meal plan.</span>
-    </div>
-    <div class="grid2">
-      <div><label for="date-format">Date format</label><select id="date-format" x-model="dateFormat" @change="savePortion()">
-        <option>DD/MM/YYYY</option><option>MM/DD/YYYY</option><option>YYYY-MM-DD</option>
-      </select><p class="muted small">DD/MM/YYYY is the Australian default.</p></div>
-      <div><label for="measurement-system">Measurements</label><select id="measurement-system" x-model="measurementSystem" @change="savePortion()">
-        <option value="metric">Metric</option><option value="imperial">Imperial (US volume)</option>
-      </select><p class="muted small">Selects units and formats quantities. Counts and stored amounts stay as entered.</p></div>
-    </div>
-    <label class="space-top-small inline"><input type="checkbox" x-model="showPrices" @change="savePortion()"> Show prices</label>
-    <p class="muted small">Price is always optional when adding or scanning stock. This just controls whether it's shown back to you afterward.</p>
-    <form @submit.prevent="changePassword()" class="space-top">
-      <b class="small">Change password</b>
-      <div class="grid2">
-        <div><label class="field">Current<input type="password" x-model="pw.old" autocomplete="current-password" required></label></div>
-        <div><label class="field">New<input type="password" x-model="pw.new" autocomplete="new-password" required></label></div>
+<div x-data="settings()" x-init="load()">
+  <h1>Settings</h1>
+  <template x-if="s">
+    <form class="stack" @submit.prevent="save()">
+      <h2>Stores</h2>
+      <div class="list">
+        <template x-for="st in s.stores" :key="st.store">
+          <div class="item" style="flex-wrap:wrap">
+            <input type="checkbox" x-model="st.enabled" :aria-label="'Compare ' + storeName(st.store)">
+            <span class="store grow" :class="st.store" x-text="storeName(st.store)"></span>
+            <span class="small" :class="st.catalogue_stale ? '' : 'muted'" :style="st.catalogue_stale && 'color:var(--low)'"
+                  x-text="st.last_full_pass ? 'prices from ' + nice(st.last_full_pass) + (st.catalogue_stale ? ' (out of date)' : '') : 'no prices crawled yet'"></span>
+            <input type="text" x-show="st.store === 'iga'" x-model="st.postcode" placeholder="Suburb or postcode" style="width:12rem" aria-label="IGA suburb or postcode">
+          </div>
+        </template>
       </div>
-      <button class="space-top-small">Change</button>
+      <p class="small muted">Untick a store to leave it out of the shop plan (e.g. while its site is down).</p>
+
+      <h2>Saving</h2>
+      <label for="pct">Woolies member discount, % off one shop a month (0 if you don't have it)</label>
+      <input id="pct" type="number" min="0" max="50" step="1" x-model.number="s.woolies_discount_pct" style="width:6rem">
+      <label for="min">Only suggest a second shop when it saves at least ($)</label>
+      <input id="min" type="number" min="0" step="1" x-model.number="s.second_stop_min" style="width:6rem">
+
+      <h2>Receipt photos</h2>
+      <p class="small muted" style="margin-top:0">Photos and scanned PDFs are read by Claude via the Anthropic API (about a cent a receipt, billed separately to a Claude subscription).
+        Get a key at console.anthropic.com. Without one, PDFs and e-receipts still work.</p>
+      <p x-show="s.api_key_from_env" class="small">Using the key from the ANTHROPIC_API_KEY environment variable.</p>
+      <div x-show="!s.api_key_from_env">
+        <label for="key" x-text="s.has_api_key ? 'API key (saved, paste a new one to replace, or clear it)' : 'API key'"></label>
+        <input id="key" type="password" x-model="key" placeholder="sk-ant-…" autocomplete="off">
+        <label class="row small" x-show="s.has_api_key"><input type="checkbox" x-model="clearKey"> Remove the saved key</label>
+      </div>
+
+      <p style="margin-top:1.2rem"><button class="primary">Save</button></p>
     </form>
-  </div>
+  </template>
 
-  <h2>API keys</h2>
-  <div class="card">
-    <p class="muted small">For phone apps, scripts and so on. Send it as an <code>X-API-Key</code> header.
-      Everything is listed at <a href="{{ base_path }}/docs">/docs</a>.</p>
-    <template x-for="k in keys" :key="k.id">
-      <div class="space-bottom-small row small">
-        <code x-text="k.prefix + '...'"></code>
-        <span class="grow" x-text="k.name || '(no name)'"></span>
-        <span class="muted" x-text="k.last_used ? 'last used ' + formatDate(k.last_used.slice(0, 10)) + ' ' + k.last_used.slice(11, 16) : 'never used'"></span>
-        <button class="small danger" @click="deleteKey(k)">Revoke</button>
-      </div>
-    </template>
-    <div class="space-top-small card" x-show="newKey">
-      <b>Copy this now, it won't be shown again:</b>
-      <div><code x-text="newKey" class="break-key"></code></div>
-    </div>
-    <form class="space-top-small form-row" @submit.prevent="createKey()">
-      <label class="field grow">Key name<input x-model="keyName" placeholder="What's it for? e.g. scanner app"></label>
-      <button>New key</button>
-    </form>
-  </div>
-
-  <details class="space-top">
-    <summary>Food preferences</summary>
-  <div class="card">
-    <p class="muted small">Shared by the whole household. Keep diet tags, dislikes and other food preferences here.</p>
-    <label>Diet</label>
-    <div class="tag-grid">
-      <template x-for="t in prefs.diet_tags" :key="t">
-        <label class="inline small"><input type="checkbox" :value="t" x-model="prefs.diet"> <span x-text="t"></span></label>
-      </template>
-    </div>
-    <label class="space-top">Avoid (ingredients or dishes)</label>
-    <div class="chip-row">
-      <template x-for="(d, idx) in prefs.dislikes" :key="d">
-        <span class="chip"><span x-text="d"></span><button type="button" :aria-label="'Remove ' + d" @click="prefs.dislikes.splice(idx,1)">{{ icon('close', 16) }}</button></span>
-      </template>
-      <input aria-label="Add something to avoid" placeholder="type and press enter, e.g. mushrooms" x-model="newDislike"
-             @keydown.enter.prevent="addDislike()" @keydown.comma.prevent="addDislike()" @blur="addDislike()">
-    </div>
-    <label class="space-top field">Other notes<textarea x-model="prefs.other" placeholder="e.g. chilli goes on Doritos Mexicana, not rice"></textarea></label>
-    <div class="space-top row">
-      <button class="primary" @click="savePreferences()">Save</button>
-    </div>
-  </div>
-
-  </details>
-
-  <details class="space-top">
-    <summary>Barcode scanner</summary>
-    <div class="card">
-      <label class="field">Scanner on this phone<select x-model="scanner" @change="saveScanner()" class="scanner-choice">
-        <option value="native" :disabled="!hasNativeScanner">Built in to the browser</option>
-        <option value="zxing">Reads more kinds of code, like QR codes</option>
-      </select></label>
-      <p class="muted small">Try the other one if a barcode won't scan. This is saved on this phone only.</p>
-    </div>
-  </details>
-
-  <details class="space-top">
-    <summary>Store prices</summary>
-    <div class="card">
-      <p class="muted small">Turn a store off if you don't shop there - it stops being searched or shown anywhere.</p>
-      <template x-for="store in stores" :key="store.store">
-        <div class="space-bottom-small">
-          <label class="inline"><input type="checkbox" :checked="store.enabled" :disabled="store.saving" @change="saveStore(store, $event.target.checked)"> <span x-text="storeName(store.store)"></span></label>
-          <p class="small" x-show="store.enabled"><span :class="store.catalogue_stale ? 'pill bad' : 'muted'" x-text="catalogueText(store)"></span></p>
-          <template x-if="store.store === 'iga'">
-            <label class="field small" :class="!store.enabled && 'muted'">IGA area or postcode<input aria-label="IGA area or postcode" placeholder="e.g. Piara Waters or 6112" maxlength="20" x-model="store.postcode" :disabled="!store.enabled || store.saving" @change="saveStore(store, !!store.enabled)"></label>
-          </template>
-          <p class="small" x-show="store.store === 'iga' && store.enabled && !(store.postcode || '').trim()">Enter an area or postcode before IGA can find matches.</p>
-          <p class="muted small" x-show="store.store === 'iga' && store.enabled">Prices come from the closest participating IGA to this area.</p>
-        </div>
-      </template>
-      <p class="small muted" x-show="storesError" x-text="storesError"></p>
-      <button class="small" x-show="storesError" @click="loadStores()">Retry</button>
-    </div>
-  </details>
-
-  {% if user.is_admin %}
-  <details class="space-top">
-    <summary>People</summary>
-  <div class="card">
-    <template x-for="u in users" :key="u.id">
-      <div class="space-bottom-small row">
-        <b class="grow" x-text="u.username"></b>
-        <span class="muted small" x-text="u.portion_size"></span>
-        <label class="inline small"><input type="checkbox" :checked="u.is_admin" @change="toggleAdmin(u, $event.target.checked)"> admin</label>
-        <button class="small" @click="resetPassword(u)">Set password</button>
-        <button class="small danger" x-show="u.id != {{ user.id }}" @click="deleteUser(u)">Delete</button>
-      </div>
-    </template>
-    <form @submit.prevent="addUser()" class="space-top">
-      <b class="small">Add someone</b>
-      <div class="grid3">
-        <div><label class="field">Username<input x-model="nu.username" required></label></div>
-        <div><label class="field">Password<input type="password" x-model="nu.password" autocomplete="new-password" required></label></div>
-        <div>
-          <label class="field">Portion size<select x-model="nu.portion_size">
-            <option value="small">Small</option><option value="regular">Regular</option><option value="large">Large</option>
-          </select></label>
-        </div>
-      </div>
-      <button class="space-top-small">Add</button>
-    </form>
-  </div>
-  </details>
-  {% endif %}
+  <h2>Account</h2>
+  <form class="stack" @submit.prevent="password()">
+    <label for="old">Current password</label><input id="old" type="password" x-model="oldPw" autocomplete="current-password">
+    <label for="new">New password</label><input id="new" type="password" x-model="newPw" autocomplete="new-password" minlength="6">
+    <p class="row"><button :disabled="!oldPw || newPw.length < 6">Change password</button>
+      <button type="button" class="ghost right" @click="logout()">Log out</button></p>
+  </form>
 </div>
 <script>
-function settingsPage() {
+function settings() {
   return {
-    dateFormat: preferences().date_format, measurementSystem: preferences().measurement_system,
-    portion: '{{ user.portion_size }}', showPrices: !!preferences().show_prices, pw: { old: '', new: '' },
-    stores: [], storesError: '', keys: [], keyName: '', newKey: '',
-    prefs: { diet: [], dislikes: [], other: '', diet_tags: [] }, newDislike: '',
-    users: [], nu: { username: '', password: '', portion_size: 'regular' },
-    isAdmin: {{ 'true' if user.is_admin else 'false' }},
-    scanner: 'native', hasNativeScanner: true,
-
-    async init() {
-      this.hasNativeScanner = 'BarcodeDetector' in window;
-      try { this.scanner = localStorage.getItem('larder.scanEngine') || (this.hasNativeScanner ? 'native' : 'zxing'); } catch (e) {}
-      this.loadStores();
-      [this.keys, this.prefs] = await Promise.all([api('/api/me/keys'), api('/api/household/preferences')]);
-      if (this.isAdmin) this.users = await api('/api/users');
+    s: null, key: '', clearKey: false, oldPw: '', newPw: '',
+    async load() { await attempt(async () => { this.s = await api('/settings'); this.s.stores.forEach(st => st.enabled = !!st.enabled); }); },
+    async save() {
+      const body = {woolies_discount_pct: this.s.woolies_discount_pct || 0, second_stop_min: this.s.second_stop_min || 0,
+        stores: Object.fromEntries(this.s.stores.map(st => [st.store, {enabled: st.enabled, postcode: st.postcode || ''}]))};
+      if (this.clearKey) body.anthropic_api_key = ''; else if (this.key.trim()) body.anthropic_api_key = this.key.trim();
+      await attempt(async () => { await api('/settings', {method: 'PUT', body}); this.key = ''; this.clearKey = false; toast('Saved'); await this.load(); });
     },
-    storeName(store) { return {woolworths: 'Woolworths', coles: 'Coles', aldi: 'Aldi', iga: 'IGA'}[store] || store; },
-    // The weekly crawl is what keeps a store's prices current, so say when
-    // it last got all the way through, and flag it once a week has gone wrong.
-    catalogueText(store) {
-      if (!store.last_full_pass) return 'No complete catalogue update on record yet';
-      const when = 'Catalogue last fully updated ' + formatDate(store.last_full_pass.slice(0, 10));
-      return store.catalogue_stale ? when + ', over 9 days ago' : when;
+    async password() {
+      await attempt(async () => { await api('/password', {method: 'POST', body: {old_password: this.oldPw, new_password: this.newPw}});
+        this.oldPw = this.newPw = ''; toast('Password changed'); });
     },
-    async loadStores() {
-      this.storesError = '';
-      try { this.stores = await api('/api/pricing/stores'); }
-      catch (e) { this.storesError = 'Store settings unavailable.'; }
-    },
-    async saveStore(store, enabled) {
-      store.saving = true;
-      try {
-        const saved = await api('/api/pricing/stores/' + store.store, {method: 'PUT', body: {enabled, postcode: store.postcode || ''}});
-        Object.assign(store, saved);
-        toast('Saved');
-      } catch (e) { await this.loadStores(); oops(e); }
-      finally { store.saving = false; }
-    },
-    saveScanner() {
-      try { localStorage.setItem('larder.scanEngine', this.scanner); toast('Saved'); } catch (e) { oops(e); }
-    },
-    addDislike() {
-      const v = this.newDislike.trim().replace(/,$/, '');
-      if (v && !this.prefs.dislikes.includes(v)) this.prefs.dislikes.push(v);
-      this.newDislike = '';
-    },
-    async savePreferences() {
-      this.addDislike();
-      try {
-        this.prefs = await api('/api/household/preferences', { method: 'PUT',
-          body: { diet: this.prefs.diet, dislikes: this.prefs.dislikes, other: this.prefs.other } });
-        toast('Saved');
-      } catch (e) { oops(e); }
-    },
-    async savePortion() {
-      try { await api('/api/me', { method: 'PUT', body: { portion_size: this.portion, date_format: this.dateFormat, measurement_system: this.measurementSystem, show_prices: this.showPrices } }); window.USER_PREFS = {date_format: this.dateFormat, measurement_system: this.measurementSystem, show_prices: this.showPrices}; toast('Saved'); } catch (e) { oops(e); }
-    },
-    async changePassword() {
-      try {
-        await api('/api/me/password', { method: 'POST', body: { old_password: this.pw.old, new_password: this.pw.new } });
-        this.pw = { old: '', new: '' };
-        toast('Password changed');
-      } catch (e) { oops(e); }
-    },
-    async createKey() {
-      try {
-        const k = await api('/api/me/keys', { method: 'POST', body: { name: this.keyName } });
-        this.newKey = k.key; this.keyName = '';
-        this.keys = await api('/api/me/keys');
-      } catch (e) { oops(e); }
-    },
-    async deleteKey(k) {
-      if (!confirm('Revoke this key? Anything using it will stop working.')) return;
-      try { await api('/api/me/keys/' + k.id, { method: 'DELETE' }); this.keys = await api('/api/me/keys'); } catch (e) { oops(e); }
-    },
-    async addUser() {
-      try {
-        await api('/api/users', { method: 'POST', body: this.nu });
-        this.nu = { username: '', password: '', portion_size: 'regular' };
-        this.users = await api('/api/users');
-      } catch (e) { oops(e); }
-    },
-    async toggleAdmin(u, on) {
-      try { await api('/api/users/' + u.id, { method: 'PUT', body: { is_admin: on } }); } catch (e) { oops(e); }
-      this.users = await api('/api/users');
-    },
-    async resetPassword(u) {
-      const pw = prompt('New password for ' + u.username);
-      if (!pw) return;
-      try { await api('/api/users/' + u.id, { method: 'PUT', body: { password: pw } }); toast('Done'); } catch (e) { oops(e); }
-    },
-    async deleteUser(u) {
-      if (!confirm('Delete ' + u.username + '?')) return;
-      try { await api('/api/users/' + u.id, { method: 'DELETE' }); this.users = await api('/api/users'); } catch (e) { oops(e); }
-    },
+    async logout() { await api('/logout', {method: 'POST'}); location.href = BASE + '/login'; },
   };
 }
 </script>

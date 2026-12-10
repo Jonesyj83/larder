@@ -1,0 +1,127 @@
+{% extends "base.html" %}
+{% block content %}
+<div x-data="shopList()" x-init="load()">
+  <h1>Shopping list</h1>
+  <form class="add" @submit.prevent="add()">
+    <input type="text" x-model="q" placeholder="Add to list…" aria-label="Add to list" list="pantry-names" enterkeyhint="done">
+    <datalist id="pantry-names"><template x-for="n in names"><option :value="n"></option></template></datalist>
+    <button class="primary" :disabled="!q.trim()">Add</button>
+  </form>
+
+  <template x-if="plan && plan.items.length">
+    <div>
+      <div class="card plan" x-show="plan.pick">
+        <div class="muted small">Cheapest way to shop</div>
+        <div class="row wrap" style="margin:.2rem 0">
+          <span class="big money" x-text="money(plan.pick?.total)"></span>
+          <span x-html="(plan.pick?.stores || []).map(s => `<span class='store ${s}'>${storeName(s)}</span>`).join(' + ')"></span>
+        </div>
+        <div class="small" x-show="plan.saving_vs_one_stop > 0">
+          Saves <b class="money" x-text="money(plan.saving_vs_one_stop)"></b> over one stop at <span x-text="storeName(plan.singles[0]?.stores[0])"></span>.
+        </div>
+        <div class="small muted" x-show="plan.pick && plan.pick.stores.length === 1 && plan.singles.length > 1">
+          A second stop would save less than <span x-text="money(plan.min_saving)"></span>, so it's not worth it.
+        </div>
+        <div class="small" x-show="plan.pick?.woolies_saving > 0">
+          Includes <span class="money" x-text="money(plan.pick.woolies_saving)"></span> off with your Woolies 10%.
+        </div>
+        <div class="small muted" x-show="plan.pick?.missing" x-text="plan.pick?.missing + ' item(s) have no price at these stores yet.'"></div>
+        <label class="row small" style="margin-top:.7rem">
+          <input type="checkbox" :checked="plan.discount_used" @change="setDiscount($event.target.checked)">
+          Used my Woolies 10% this month
+        </label>
+        <details>
+          <summary class="small">Every store on its own</summary>
+          <div class="totals">
+            <template x-for="s in plan.singles">
+              <div><div class="store" :class="s.stores[0]" x-text="storeName(s.stores[0])"></div>
+                <div class="money" x-text="money(s.total)"></div>
+                <div class="small muted" x-show="s.missing" x-text="s.missing + ' not priced'"></div></div>
+            </template>
+          </div>
+        </details>
+      </div>
+
+      <template x-for="g in groups" :key="g.store">
+        <section>
+          <div class="group-head">
+            <span class="store" :class="g.store" x-text="g.store === 'none' ? 'No price yet' : storeName(g.store)"></span>
+            <span class="money muted" x-show="g.total" x-text="money(g.total)"></span>
+          </div>
+          <div class="list">
+            <template x-for="i in g.items" :key="i.id">
+              <div class="item">
+                <input type="checkbox" @change="tick(i, true)" :aria-label="'Got ' + i.name">
+                <div class="grow">
+                  <div x-text="i.name"></div>
+                  <div class="small muted sub">
+                    <span x-show="i.store && i.prices[i.store]" x-text="label(i.prices[i.store])"></span>
+                    <span class="tag" x-show="i.reason" x-text="i.reason"></span>
+                  </div>
+                </div>
+                <input type="number" min="1" max="99" :value="i.qty" @change="setQty(i, $event.target.value)" :aria-label="'How many ' + i.name">
+                <span class="money" style="min-width:4.2rem;text-align:right" x-text="i.store ? money(i.costs[i.store]) : ''"></span>
+                <button class="ghost" @click="remove(i)" :aria-label="'Remove ' + i.name">✕</button>
+              </div>
+            </template>
+          </div>
+        </section>
+      </template>
+    </div>
+  </template>
+
+  <p class="empty" x-show="plan && !plan.items.length">Nothing to buy. Mark things Low or Out in the Pantry, or tick meals.</p>
+
+  <template x-if="plan && plan.done.length">
+    <section>
+      <div class="group-head"><span class="muted">In the trolley</span>
+        <button class="ghost" @click="clearDone()">Clear</button></div>
+      <div class="list">
+        <template x-for="i in plan.done" :key="i.id">
+          <div class="item done">
+            <input type="checkbox" checked @change="tick(i, false)" :aria-label="'Untick ' + i.name">
+            <span class="name" x-text="i.name + (i.qty > 1 ? ' × ' + i.qty : '')"></span>
+          </div>
+        </template>
+      </div>
+    </section>
+  </template>
+</div>
+<script>
+function shopList() {
+  return {
+    plan: null, q: '', names: [],
+    async load() {
+      await attempt(async () => {
+        [this.plan, this.names] = await Promise.all([api('/list'), api('/pantry').then(p => p.map(x => x.name))]);
+      });
+    },
+    get groups() {
+      const order = this.plan.pick ? [...this.plan.pick.stores, 'none'] : ['none'];
+      return order.map(store => {
+        const items = this.plan.items.filter(i => (i.store || 'none') === store);
+        const total = items.reduce((t, i) => t + (i.store ? i.costs[i.store] || 0 : 0), 0);
+        return {store, items, total};
+      }).filter(g => g.items.length);
+    },
+    label(p) { return !p ? '' : (p.size && !p.name.toLowerCase().includes(p.size.toLowerCase()) ? p.name + ' ' + p.size : p.name); },
+    async add(force = false) {
+      const name = this.q.trim(); if (!name) return;
+      await attempt(async () => {
+        const r = await api('/list', {method: 'POST', body: {name, force}});
+        if (r.have) {
+          if (confirm(`You've already got ${r.name}. Add it anyway?`)) return this.add(true);
+          return;
+        }
+        this.q = ''; await this.load();
+      });
+    },
+    async tick(i, done) { await attempt(async () => { await api('/list/' + i.id, {method: 'PATCH', body: {done}}); await this.load(); }); },
+    async setQty(i, qty) { await attempt(async () => { await api('/list/' + i.id, {method: 'PATCH', body: {qty: Number(qty)}}); await this.load(); }); },
+    async remove(i) { await attempt(async () => { await api('/list/' + i.id, {method: 'DELETE'}); await this.load(); }); },
+    async clearDone() { await attempt(async () => { await api('/list/clear-done', {method: 'POST'}); await this.load(); }); },
+    async setDiscount(used) { await attempt(async () => { await api('/woolies-discount', {method: 'POST', body: {used}}); await this.load(); }); },
+  };
+}
+</script>
+{% endblock %}

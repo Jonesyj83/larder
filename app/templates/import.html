@@ -1,0 +1,118 @@
+{% extends "base.html" %}
+{% block content %}
+<div x-data="importer()" x-init="load()">
+  <h1>Import receipt</h1>
+
+  <template x-if="!r">
+    <div>
+      <label class="drop card" :class="busy && 'muted'">
+        <input type="file" accept="image/*,application/pdf,.pdf,.html,.htm,.txt,.eml" hidden @change="read($event.target.files[0])" :disabled="busy">
+        <div style="font-size:1.1rem;font-weight:700" x-text="busy ? 'Reading…' : 'Take a photo or choose a file'"></div>
+        <div class="small muted">Photo, PDF, or a saved e-receipt email, from any store</div>
+        <div class="small muted" x-show="!hasKey">Photos and scanned PDFs need a Claude API key in Settings.</div>
+      </label>
+      <details>
+        <summary>Or paste the receipt text</summary>
+        <textarea rows="8" x-model="pasted" placeholder="Paste an e-receipt here"></textarea>
+        <p><button @click="read(null)" :disabled="busy || !pasted.trim()">Read it</button></p>
+      </details>
+
+      <h2 x-show="past.length">Recent receipts</h2>
+      <div class="list" x-show="past.length">
+        <template x-for="p in past" :key="p.id">
+          <div class="item">
+            <span class="store" :class="p.store" x-text="storeName(p.store)"></span>
+            <span class="grow muted small" x-text="nice(p.bought_on) + ' · ' + p.items + ' items'"></span>
+            <span class="money" x-text="money(p.total)"></span>
+            <button class="ghost" @click="forget(p)" :aria-label="'Delete receipt from ' + nice(p.bought_on)">✕</button>
+          </div>
+        </template>
+      </div>
+    </div>
+  </template>
+
+  <template x-if="r">
+    <div>
+      <div class="card">
+        <div class="row wrap">
+          <select x-model="r.store" aria-label="Store" style="width:auto">
+            <option value="">Other store</option>
+            <template x-for="(n, s) in STORE_NAMES"><option :value="s" x-text="n" :selected="r.store===s"></option></template>
+          </select>
+          <input type="date" x-model="r.date" aria-label="Date" style="width:auto">
+          <span class="right small muted" x-text="'Read by ' + (r.how === 'claude' ? 'Claude' : 'text parser')"></span>
+        </div>
+        <label class="row small" style="margin-top:.6rem" x-show="r.store === 'woolworths'">
+          <input type="checkbox" x-model="r.discount_10"> This shop used my 10% discount
+        </label>
+        <div class="row" style="margin-top:.6rem">
+          <span>Items: <b class="money" x-text="money(sum)"></b></span>
+          <span class="muted" x-show="r.total != null">· receipt total <span class="money" x-text="money(r.total)"></span></span>
+          <span class="small" style="color:var(--low)" x-show="r.total != null && Math.abs(sum - r.total) > 0.05">(doesn't add up, check prices)</span>
+        </div>
+      </div>
+      <p class="muted small">Check the names. They become your pantry items, so keep them simple ("Milk", not "WW FC MILK 3L").</p>
+      <datalist id="pantry-names"><template x-for="n in names"><option :value="n"></option></template></datalist>
+      <div class="list">
+        <template x-for="(l, i) in r.lines" :key="i">
+          <div class="item" :class="!l.keep && 'done'" style="flex-wrap:wrap">
+            <input type="checkbox" x-model="l.keep" :aria-label="'Keep ' + l.raw">
+            <div class="grow" style="min-width:12rem">
+              <input type="text" x-model="l.name" list="pantry-names" :disabled="!l.keep" :aria-label="'Name for ' + l.raw">
+              <div class="small muted" x-text="l.raw + (l.product_id ? ' · in your pantry' : ' · new item')"></div>
+            </div>
+            <input type="number" min="1" x-model.number="l.qty" aria-label="Quantity" :disabled="!l.keep">
+            <input type="number" step="0.01" min="0" x-model.number="l.price" aria-label="Price paid" style="width:6rem" :disabled="!l.keep">
+          </div>
+        </template>
+      </div>
+      <div class="row" style="margin-top:1rem">
+        <button class="primary" @click="save()" :disabled="busy" x-text="'Add ' + r.lines.filter(l => l.keep).length + ' items to pantry'"></button>
+        <button class="ghost" @click="r=null">Cancel</button>
+      </div>
+    </div>
+  </template>
+</div>
+<script>
+function importer() {
+  return {
+    r: null, busy: false, pasted: '', past: [], names: [], hasKey: true,
+    async load() {
+      await attempt(async () => {
+        [this.past, this.names, this.hasKey] = await Promise.all([
+          api('/receipts'), api('/pantry').then(p => p.map(x => x.name)), api('/settings').then(s => s.has_api_key)]);
+      });
+    },
+    get sum() { return this.r.lines.filter(l => l.keep).reduce((t, l) => t + (Number(l.price) || 0), 0); },
+    async read(file) {
+      const form = new FormData();
+      if (file) form.append('file', file); else form.append('text', this.pasted);
+      this.busy = true;
+      await attempt(async () => {
+        const r = await api('/receipts/read', {method: 'POST', body: form});
+        r.store = r.store || ''; r.date = r.date || new Date().toISOString().slice(0, 10);
+        this.r = r;
+      });
+      this.busy = false;
+    },
+    async save() {
+      const lines = this.r.lines.filter(l => l.keep && l.name.trim()).map(l => ({name: l.name, raw: l.raw, qty: l.qty || 1, price: l.price}));
+      if (!lines.length) return toast('Nothing ticked', true);
+      this.busy = true;
+      await attempt(async () => {
+        const res = await api('/receipts/confirm', {method: 'POST', body: {
+          file: this.r.file, store: this.r.store || null, date: this.r.date, total: this.r.total,
+          discount_10: !!this.r.discount_10, lines}});
+        toast(`${res.items} items marked Got`);
+        this.r = null; this.pasted = ''; await this.load();
+      });
+      this.busy = false;
+    },
+    async forget(p) {
+      if (!confirm('Delete this receipt and the prices you paid on it? Pantry items stay.')) return;
+      await attempt(async () => { await api('/receipts/' + p.id, {method: 'DELETE'}); await this.load(); });
+    },
+  };
+}
+</script>
+{% endblock %}

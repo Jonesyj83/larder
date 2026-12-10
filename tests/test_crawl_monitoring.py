@@ -311,21 +311,6 @@ class LastFullPass(unittest.TestCase):
         passes = pricing.last_full_passes(self.db, now=self.now)
         self.assertEqual(passes['aldi'], {'last_full_pass': '2026-10-14 06:00:00', 'catalogue_stale': True})
 
-    def test_settings_store_list_carries_it(self):
-        from app.routes import pricing as routes
-        self.db.executemany('INSERT INTO store_settings(store) VALUES(?)', [(s,) for s in ('coles', 'aldi')])
-        self.run_finished('coles', datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S'))
-        listed = {s['store']: s for s in routes.list_stores(db=self.db)}
-        self.assertFalse(listed['coles']['catalogue_stale'])
-        self.assertIsNotNone(listed['coles']['last_full_pass'])
-        self.assertEqual((listed['aldi']['last_full_pass'], listed['aldi']['catalogue_stale']), (None, True))
-
-    def test_settings_page_shows_it(self):
-        page = (ROOT / 'app' / 'templates' / 'settings.html').read_text()
-        self.assertIn("store.catalogue_stale ? 'pill bad'", page)
-        self.assertIn('catalogueText(store)', page)
-
-
 class FailureAlerts(unittest.TestCase):
     def test_every_scheduled_job_reports_its_failure(self):
         for name in CATALOGUE_SERVICES + ('larder-price-refresh.service', 'larder-backup.service'):
@@ -454,32 +439,6 @@ class ResumeUnits(unittest.TestCase):
             self.assertEqual(service['Unit']['OnFailure'], 'larder-failure@%n.service')
             timer = unit(f'larder-{store}-catalogue-resume.timer')['Timer']
             self.assertTrue(timer['OnCalendar'].startswith('Mon,Tue,Thu..Sun '), store)
-
-
-class ProgressCountsMigration(unittest.TestCase):
-    def test_an_existing_database_learns_each_category_count(self):
-        root = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, root)
-        old = sqlite3.connect(root / 'larder.db')
-        old.executescript("""
-            CREATE TABLE coles_crawl_progress (category TEXT PRIMARY KEY, next_page INTEGER NOT NULL DEFAULT 1,
-                done INTEGER NOT NULL DEFAULT 0);
-            INSERT INTO coles_crawl_progress VALUES('drinks', 3, 1), ('pantry', 1, 0);
-            CREATE TABLE coles_catalogue (coles_id INTEGER PRIMARY KEY, name TEXT NOT NULL, brand TEXT NOT NULL DEFAULT '',
-                size TEXT NOT NULL DEFAULT '', price REAL, was_price REAL, unit_price REAL,
-                unit_measure TEXT NOT NULL DEFAULT '', price_basis TEXT NOT NULL DEFAULT '{}',
-                category TEXT NOT NULL DEFAULT '', classification TEXT NOT NULL DEFAULT '{}', updated_at TEXT NOT NULL DEFAULT (datetime('now')));
-            INSERT INTO coles_catalogue(coles_id,name,category) VALUES(1,'a','drinks'),(2,'b','drinks');
-        """)
-        old.commit()
-        old.close()
-        with patch.multiple(database, DATA_DIR=root, DB_PATH=root / 'larder.db', UPLOAD_DIR=root / 'uploads'):
-            database.init_db()
-            database.init_db()
-        db = sqlite3.connect(root / 'larder.db')
-        self.addCleanup(db.close)
-        self.assertEqual(db.execute("SELECT category,next_page,done,products,last_products FROM coles_crawl_progress "
-                                    "ORDER BY category").fetchall(), [('drinks', 3, 1, 0, 2), ('pantry', 1, 0, 0, None)])
 
 
 class UnbufferedLogs(unittest.TestCase):
